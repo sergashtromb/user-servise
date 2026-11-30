@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package user_service.v1;
+
+option go_package = "user_service/proto/user_service/v1;authpb";
+
+import "google/protobuf/empty.proto";
+
+message AuthResponse {
+  string access_token = 1;
+  string token_type = 2;
+  int32 expires_in = 3;
+  string refresh_token = 4;
+}
+
+message RegistrationRequest {
+  string username = 1;
+  string password = 2;
+  optional string email = 3;
+  optional string phone = 4;
+}
+
+message SingInRequest {
+  optional string username = 1;
+  string password = 2;
+  optional string email = 3;
+  optional string phone = 4;
+}
+
+message UpdateUserDataRequest {
+  optional string username = 1;
+  optional string email = 2;
+  optional string phone = 3;
+}
+
+message UserDataResponse {
+  optional string username = 1;
+  optional string email = 2;
+  optional string phone = 3;
+  bool is_deleted = 4;
+  int64 created_at = 5;
+}
+
+service UserService {
+  rpc Registration(RegistrationRequest) returns (AuthResponse);
+  rpc SingIn(SingInRequest) returns (AuthResponse);
+  rpc Authentication(google.protobuf.Empty) returns (google.protobuf.Empty);
+  rpc GetUserData(google.protobuf.Empty) returns (UserDataResponse);
+  rpc UpdateUserData(UpdateUserDataRequest) returns (google.protobuf.Empty);
+  rpc DeleteUser(google.protobuf.Empty) returns (google.protobuf.Empty);
+  rpc Logout(google.protobuf.Empty) returns (google.protobuf.Empty);
+  rpc LogoutAll(google.protobuf.Empty) returns (google.protobuf.Empty);
+}

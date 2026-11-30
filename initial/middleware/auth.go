@@ -107,7 +107,7 @@ func (am *AuthMiddleware) CheckInboxAccessToken(next http.Handler) http.Handler 
 			return
 		}
 
-		token, ok := getBearerData(authHeader)
+		token, ok := domain.GetBearerData(authHeader)
 		if !ok {
 			SendError(w, oc, &domain.ErrTokenInvalidMsg, am.audit, domain.EventAutheticationFailed)
 			return
@@ -325,17 +325,4 @@ func GetIpWithFallback(r *http.Request) string {
 		return fallback
 	}
 	return ip
-}
-
-func getBearerData(header string) (string, bool) {
-
-	if len(header) < len(Bearer) {
-		return "", false
-	}
-
-	if strings.ToLower(header[:len(Bearer)]) == Bearer {
-		return strings.TrimSpace(header[len(Bearer):]), true
-	}
-
-	return "", false
 }

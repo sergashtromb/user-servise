@@ -5,3 +5,4 @@ logs/
 merge_go/
 merge_md/
 merged.go.md
+proto/user_service/**/*.pb.go

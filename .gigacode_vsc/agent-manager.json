@@ -1,9 +1,26 @@
 {
-  "worktrees": {},
-  "sessions": {},
+  "worktrees": {
+    "wt-1796027938196-1": {
+      "branch": "buttered-algebra",
+      "path": "c:\\Project\\user_service\\.gigacode_vsc\\worktrees\\buttered-algebra",
+      "parentBranch": "main",
+      "createdAt": "2026-11-30T08:38:58.196Z",
+      "remote": "origin"
+    }
+  },
+  "sessions": {
+    "ses_dd46489cbffeVWYQ540F7TMTNe": {
+      "worktreeId": "wt-1796027938196-1",
+      "createdAt": "2026-11-30T08:38:58.357Z"
+    }
+  },
   "tabOrder": {
     "local": [
-      "pending:1"
+      "pending:1",
+      "pending:2"
     ]
-  }
+  },
+  "worktreeOrder": [
+    "wt-1796027938196-1"
+  ]
 }

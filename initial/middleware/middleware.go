@@ -80,7 +80,7 @@ func (md *UtilMiddleware) TraceControl(next http.Handler) http.Handler {
 
 func (md *UtilMiddleware) Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-
+		// FIXME добавить запись метаданных
 		data := make(map[string]string)
 		data["Method"] = r.Method
 		data["Host"] = r.Host

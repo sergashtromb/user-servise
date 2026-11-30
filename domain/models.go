@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"strings"
 	"time"
 	"user_service/pkg/opt"
 	"uuid"
@@ -10,6 +11,7 @@ import (
 // context keys
 const TraceKey = "trace_id"
 const OperCtxKey = "operation_context"
+const Bearer = "bearer "
 
 type User struct {
 	Id        uuid.UUID
@@ -100,4 +102,17 @@ type OperationError struct {
 	Err        string `json:"error"`
 	Code       string `json:"code"`
 	Message    string `json:"message"`
+}
+
+func GetBearerData(header string) (string, bool) {
+
+	if len(header) < len(Bearer) {
+		return "", false
+	}
+
+	if strings.ToLower(header[:len(Bearer)]) == Bearer {
+		return strings.TrimSpace(header[len(Bearer):]), true
+	}
+
+	return "", false
 }

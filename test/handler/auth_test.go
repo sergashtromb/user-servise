@@ -4003,6 +4003,434 @@ func TestDeleteUser(t *testing.T) {
 	}
 }
 
+// SPEC TestLogout
+// Что это и что делает? - handler выхода из конкретной сессии пользователя.
+// Middleware уже валидировал access токен и извлек из него userId + familyId,
+// заполнив OperationContext. Handler вызывает sessionStore.DeleteByRefresh(oc.Ctx, oc.UserId, oc.FamilyId),
+// который удаляет одну сессию по familyId из Redis.
+// Если сессия найдена и удалена — возвращает 200 OK.
+// Если сессия не найдена (ErrNotFound) — возвращает 204 NoContent (без тела, без ошибки).
+// При любой другой ошибке Redis — возвращает 500 InternalServerError.
+//
+// Tests:
+//
+//	correct_logout            - сессия найдена, успешно удалена, возвращает 200 OK
+//	session_not_found         - сессия по familyId не найдена (ErrNotFound), возвращает 204 NoContent
+//	redis_error               - DeleteByRefresh вернул ошибку Redis, возвращает 500
+func TestLogout(t *testing.T) {
+	util.LoadEnvFile()
+	cm := config.NewConfigManager()
+	cm.Init(context.TODO(), "")
+
+	sessionStore := domain.NewSessionStoreMock(t)
+	tu := tokens.NewTokenUtil(cm)
+
+	userId1 := uuid.NewV7()
+	familyId1 := uuid.NewV7()
+
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu,
+		domain.NewUserStoreMock(t), domain.NewUserCacheStoreMock(t),
+		service.NewUserService(domain.NewUserCacheStoreMock(t), domain.NewUserStoreMock(t), sessionStore,
+			domain.GetMockAuditService(), tu, cm))
+
+	// buildNoCall — собирает полный список методов sessionStore,
+	// исключая перечисленные в called.
+	buildNoCall := func(called ...string) []string {
+		calledSet := make(map[string]struct{}, len(called))
+		for _, c := range called {
+			calledSet[c] = struct{}{}
+		}
+		all := []string{
+			"Registration", "GetAllSession", "GetSessionByFamilyId",
+			"DeleteAll", "DeleteByRefresh", "CreateGracePeriodic",
+			"GetFromGracePeriodic", "UpdateIpAdress",
+		}
+		out := make([]string, 0, len(all))
+		for _, m := range all {
+			if _, ok := calledSet[m]; !ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+
+	type TableTest struct {
+		// пояснение для теста
+		Comm string
+		// является ли тест ошибкой
+		IsError bool
+		// параметры запроса
+		IpReq     string
+		AgentReq  string
+		DeviceIdReq string
+		// ожидаемый статус ответа
+		ExpectedStatus int
+		// тело ответа (пусто для 204/200 без тела)
+		ExpectedBody []byte
+		// методы, которые должны быть вызваны в sessionStoreMock
+		MethodMustCall []string
+		// методы, которые НЕ должны быть вызваны в sessionStoreMock
+		MethodNoCall []string
+		// метод установки моков и данных — сначала очистка resetMock потом установка
+		fnSetUpMock func()
+		// эталонный ответ (для error-кейсов)
+		fnReadyAnswer func() *ResponseResult
+		// метод проверяет какие методы были вызваны какие нет из двух верхних массивов
+		fnCheckMethods func(methodMustCall, methodNoCall []string)
+	}
+
+	checkMethods := func(methodMustCall, methodNoCall []string) {
+		// Собираем множество РЕАЛЬНО вызванных методов
+		called := make(map[string]struct{}, len(sessionStore.Calls))
+		for _, call := range sessionStore.Calls {
+			called[call.Method] = struct{}{}
+		}
+
+		// Должны быть вызваны
+		for _, method := range methodMustCall {
+			if _, ok := called[method]; !ok {
+				t.Errorf("method %s was NOT called, but should have been", method)
+			}
+		}
+
+		// НЕ должны быть вызваны
+		for _, method := range methodNoCall {
+			if _, ok := called[method]; ok {
+				t.Errorf("method %s WAS called, but should NOT have been", method)
+			}
+		}
+	}
+
+	table := map[string]TableTest{
+		"correct_logout": {
+			Comm:              "сессия найдена, успешно удалена по familyId, возвращает 200 OK",
+			IsError:           false,
+			IpReq:             "1.1.1.1:5432",
+			AgentReq:          "chrome windows 10",
+			DeviceIdReq:       "12345",
+			ExpectedStatus:    http.StatusOK,
+			ExpectedBody:      nil,
+			MethodMustCall:    []string{"DeleteByRefresh"},
+			MethodNoCall:      buildNoCall("DeleteByRefresh"),
+			fnSetUpMock: func() {
+				resetMock(&sessionStore.Mock, t)
+				sessionStore.On("DeleteByRefresh", context.Background(), userId1, familyId1).
+					Return(nil).
+					Once()
+			},
+			fnCheckMethods: checkMethods,
+		},
+		"session_not_found": {
+			Comm:              "сессия по familyId не найдена (ErrNotFound) — возвращает 204 NoContent, это не ошибка",
+			IsError:           false,
+			IpReq:             "1.1.1.1:5432",
+			AgentReq:          "chrome windows 10",
+			DeviceIdReq:       "12345",
+			ExpectedStatus:    http.StatusNoContent,
+			ExpectedBody:      nil,
+			MethodMustCall:    []string{"DeleteByRefresh"},
+			MethodNoCall:      buildNoCall("DeleteByRefresh"),
+			fnSetUpMock: func() {
+				resetMock(&sessionStore.Mock, t)
+				sessionStore.On("DeleteByRefresh", context.Background(), userId1, familyId1).
+					Return(custerr.ErrNotFound).
+					Once()
+			},
+			fnCheckMethods: checkMethods,
+		},
+		"redis_error": {
+			Comm:              "DeleteByRefresh вернул ошибку Redis — возвращает 500 InternalServerError",
+			IsError:           true,
+			IpReq:             "1.1.1.1:5432",
+			AgentReq:          "chrome windows 10",
+			DeviceIdReq:       "12345",
+			ExpectedStatus:    http.StatusInternalServerError,
+			MethodMustCall:    []string{"DeleteByRefresh"},
+			MethodNoCall:      buildNoCall("DeleteByRefresh"),
+			fnSetUpMock: func() {
+				resetMock(&sessionStore.Mock, t)
+				sessionStore.On("DeleteByRefresh", context.Background(), userId1, familyId1).
+					Return(errors.New("connection refused")).
+					Once()
+			},
+			fnReadyAnswer: func() *ResponseResult {
+				return errAnswer(http.StatusInternalServerError, domain.ErrInternalServerError)
+			},
+			fnCheckMethods: checkMethods,
+		},
+	}
+
+	for name, val := range table {
+		t.Run(name, func(t *testing.T) {
+
+			val.fnSetUpMock()
+
+			bodyStr := ""
+			testReq := httptest.NewRequest("POST", "/logout", strings.NewReader(bodyStr))
+			testReq.RemoteAddr = val.IpReq
+			testReq.Header.Set("User-Agent", val.AgentReq)
+			testReq.AddCookie(&http.Cookie{Name: "DeviceId", Value: val.DeviceIdReq})
+
+			rec := httptest.NewRecorder()
+
+			// Создаём цепочку вручную: GetImpotantParams -> setUserId -> Logout.
+			// Это необходимо, потому что GetImpotantParams создаёт новый OperationContext
+			// внутри ServeHTTP, и UserId/FamilyId нужно установить после этого.
+			authMid := middleware.NewAuthMiddleware(
+				domain.GetMockAuditService(), sessionStore,
+				domain.NewUserStoreMock(t), cm, tu,
+			)
+
+			// Промежуточный handler, который устанавливает UserId/FamilyId
+			// ПЕРЕД вызовом Logout handler (но ПОСЛЕ GetImpotantParams).
+			setUserMid := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				oc, ok := r.Context().Value(domain.OperCtxKey).(*domain.OperationContext)
+				if ok {
+					oc.UserId = userId1
+					oc.FamilyId = familyId1
+				}
+				http.HandlerFunc(authHandler.Logout).ServeHTTP(w, r)
+			})
+
+			finalHandler := authMid.GetImpotantParams(setUserMid)
+			finalHandler.ServeHTTP(rec, testReq)
+
+			if val.ExpectedStatus != rec.Code {
+				t.Errorf("fail http status code: want %v have %v", val.ExpectedStatus, rec.Code)
+			}
+
+			if val.IsError {
+				mustResp := val.fnReadyAnswer()
+
+				var mustErrBody domain.OperationError
+				err := json.Unmarshal(mustResp.Body, &mustErrBody)
+				if err != nil {
+					t.Fatalf("unmarshal json must %v", err)
+				}
+
+				var outErrBody domain.OperationError
+				err = json.Unmarshal(rec.Body.Bytes(), &outErrBody)
+				if err != nil {
+					t.Fatalf("unmarshal json out %v", err)
+				}
+
+				if mustErrBody.Err != outErrBody.Err ||
+					mustErrBody.Code != outErrBody.Code ||
+					mustErrBody.Message != outErrBody.Message {
+					t.Errorf("fail http body dont equal want %+v have %+v", mustErrBody, outErrBody)
+				}
+			} else {
+				// Для 200/204 — тело пустое или отсутствует
+				if val.ExpectedBody != nil && !bytes.Equal(rec.Body.Bytes(), val.ExpectedBody) {
+					t.Errorf("fail http body: want %v have %v", val.ExpectedBody, rec.Body.Bytes())
+				}
+			}
+
+			val.fnCheckMethods(val.MethodMustCall, val.MethodNoCall)
+
+		})
+	}
+}
+
+// SPEC TestLogoutAll
+// Что это и что делает? - handler выхода из всех сессий пользователя.
+// Middleware уже валидировал access токен и извлек из него userId.
+// Handler вызывает sessionStore.DeleteAll(oc.Ctx, oc.UserId), который удаляет
+// ВСЕ сессии пользователя по userId из Redis.
+// При успехе — возвращает 200 OK.
+// При любой ошибке Redis — возвращает 500 InternalServerError.
+// В отличие от Logout (который удаляет одну сессию по familyId и возвращает 204 если не найдено),
+// LogoutAll всегда возвращает 200 при успехе, так как удаляет все сессии пользователя целиком.
+//
+// Tests:
+//		correct_logout_all        - все сессии пользователя успешно удалены, возвращает 200 OK
+//		redis_error               - DeleteAll вернул ошибку Redis, возвращает 500
+func TestLogoutAll(t *testing.T) {
+	util.LoadEnvFile()
+	cm := config.NewConfigManager()
+	cm.Init(context.TODO(), "")
+
+	sessionStore := domain.NewSessionStoreMock(t)
+	tu := tokens.NewTokenUtil(cm)
+
+	userId1 := uuid.NewV7()
+
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu,
+		domain.NewUserStoreMock(t), domain.NewUserCacheStoreMock(t),
+		service.NewUserService(domain.NewUserCacheStoreMock(t), domain.NewUserStoreMock(t), sessionStore,
+			domain.GetMockAuditService(), tu, cm))
+
+	// buildNoCall — собирает полный список методов sessionStore,
+	// исключая перечисленные в called.
+	buildNoCall := func(called ...string) []string {
+		calledSet := make(map[string]struct{}, len(called))
+		for _, c := range called {
+			calledSet[c] = struct{}{}
+		}
+		all := []string{
+			"Registration", "GetAllSession", "GetSessionByFamilyId",
+			"DeleteAll", "DeleteByRefresh", "CreateGracePeriodic",
+			"GetFromGracePeriodic", "UpdateIpAdress",
+		}
+		out := make([]string, 0, len(all))
+		for _, m := range all {
+			if _, ok := calledSet[m]; !ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+
+	type TableTest struct {
+		// пояснение для теста
+		Comm string
+		// является ли тест ошибкой
+		IsError bool
+		// параметры запроса
+		IpReq       string
+		AgentReq    string
+		DeviceIdReq string
+		// ожидаемый статус ответа
+		ExpectedStatus int
+		// методы, которые должны быть вызваны в sessionStoreMock
+		MethodMustCall []string
+		// методы, которые НЕ должны быть вызваны в sessionStoreMock
+		MethodNoCall []string
+		// метод установки моков и данных — сначала очистка resetMock потом установка
+		fnSetUpMock func()
+		// эталонный ответ (для error-кейсов)
+		fnReadyAnswer func() *ResponseResult
+		// метод проверяет какие методы были вызваны какие нет из двух верхних массивов
+		fnCheckMethods func(methodMustCall, methodNoCall []string)
+	}
+
+	checkMethods := func(methodMustCall, methodNoCall []string) {
+		// Собираем множество РЕАЛЬНО вызванных методов
+		called := make(map[string]struct{}, len(sessionStore.Calls))
+		for _, call := range sessionStore.Calls {
+			called[call.Method] = struct{}{}
+		}
+
+		// Должны быть вызваны
+		for _, method := range methodMustCall {
+			if _, ok := called[method]; !ok {
+				t.Errorf("method %s was NOT called, but should have been", method)
+			}
+		}
+
+		// НЕ должны быть вызваны
+		for _, method := range methodNoCall {
+			if _, ok := called[method]; ok {
+				t.Errorf("method %s WAS called, but should NOT have been", method)
+			}
+		}
+	}
+
+	table := map[string]TableTest{
+		"correct_logout_all": {
+			Comm:              "все сессии пользователя успешно удалены по userId, возвращает 200 OK",
+			IsError:           false,
+			IpReq:             "1.1.1.1:5432",
+			AgentReq:          "chrome windows 10",
+			DeviceIdReq:       "12345",
+			ExpectedStatus:    http.StatusOK,
+			MethodMustCall:    []string{"DeleteAll"},
+			MethodNoCall:      buildNoCall("DeleteAll"),
+			fnSetUpMock: func() {
+				resetMock(&sessionStore.Mock, t)
+				sessionStore.On("DeleteAll", context.Background(), userId1).
+					Return(nil).
+					Once()
+			},
+			fnCheckMethods: checkMethods,
+		},
+		"redis_error": {
+			Comm:              "DeleteAll вернул ошибку Redis — возвращает 500 InternalServerError",
+			IsError:           true,
+			IpReq:             "1.1.1.1:5432",
+			AgentReq:          "chrome windows 10",
+			DeviceIdReq:       "12345",
+			ExpectedStatus:    http.StatusInternalServerError,
+			MethodMustCall:    []string{"DeleteAll"},
+			MethodNoCall:      buildNoCall("DeleteAll"),
+			fnSetUpMock: func() {
+				resetMock(&sessionStore.Mock, t)
+				sessionStore.On("DeleteAll", context.Background(), userId1).
+					Return(errors.New("connection refused")).
+					Once()
+			},
+			fnReadyAnswer: func() *ResponseResult {
+				return errAnswer(http.StatusInternalServerError, domain.ErrInternalServerError)
+			},
+			fnCheckMethods: checkMethods,
+		},
+	}
+
+	for name, val := range table {
+		t.Run(name, func(t *testing.T) {
+
+			val.fnSetUpMock()
+
+			bodyStr := ""
+			testReq := httptest.NewRequest("POST", "/logout-all", strings.NewReader(bodyStr))
+			testReq.RemoteAddr = val.IpReq
+			testReq.Header.Set("User-Agent", val.AgentReq)
+			testReq.AddCookie(&http.Cookie{Name: "DeviceId", Value: val.DeviceIdReq})
+
+			rec := httptest.NewRecorder()
+
+			// GetImpotantParams создаёт новый OperationContext внутри ServeHTTP,
+			// поэтому UserId нужно установить через промежуточную обёртку.
+			authMid := middleware.NewAuthMiddleware(
+				domain.GetMockAuditService(), sessionStore,
+				domain.NewUserStoreMock(t), cm, tu,
+			)
+
+			// Промежуточный handler, который устанавливает UserId
+			// ПЕРЕД вызовом LogoutAll handler (но ПОСЛЕ GetImpotantParams).
+			setUserMid := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				oc, ok := r.Context().Value(domain.OperCtxKey).(*domain.OperationContext)
+				if ok {
+					oc.UserId = userId1
+				}
+				http.HandlerFunc(authHandler.LogoutAll).ServeHTTP(w, r)
+			})
+
+			finalHandler := authMid.GetImpotantParams(setUserMid)
+			finalHandler.ServeHTTP(rec, testReq)
+
+			if val.ExpectedStatus != rec.Code {
+				t.Errorf("fail http status code: want %v have %v", val.ExpectedStatus, rec.Code)
+			}
+
+			if val.IsError {
+				mustResp := val.fnReadyAnswer()
+
+				var mustErrBody domain.OperationError
+				err := json.Unmarshal(mustResp.Body, &mustErrBody)
+				if err != nil {
+					t.Fatalf("unmarshal json must %v", err)
+				}
+
+				var outErrBody domain.OperationError
+				err = json.Unmarshal(rec.Body.Bytes(), &outErrBody)
+				if err != nil {
+					t.Fatalf("unmarshal json out %v", err)
+				}
+
+				if mustErrBody.Err != outErrBody.Err ||
+					mustErrBody.Code != outErrBody.Code ||
+					mustErrBody.Message != outErrBody.Message {
+					t.Errorf("fail http body dont equal want %+v have %+v", mustErrBody, outErrBody)
+				}
+			}
+
+			val.fnCheckMethods(val.MethodMustCall, val.MethodNoCall)
+
+		})
+	}
+}
+
 func resetMock(m *mock.Mock, t *testing.T) {
 	m.ExpectedCalls = nil
 	m.Calls = nil

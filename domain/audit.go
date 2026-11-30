@@ -46,18 +46,23 @@ const (
 
 	EventFailedParseErrAuthAnswer    EventType = "failed_json_parse_err_auth_answer"
 	EventFailedParseIpFromRemoteAddr EventType = "failed_json_parse_ip_from_remote_addr"
+
+	EventWorkGRPCHandlerFailed EventType = "work_grpc_handler_failed"
+
+	EventIncomingGRPCRequest EventType = "incoming_grpc_request"
 )
 
 type EventPlace string
 
 const (
-	EventPlaceStore          EventPlace = "STORE"
-	EventPlaceHandler        EventPlace = "HANDLER"
-	EventPlaceService        EventPlace = "SERVICE"
-	EventPlaceMiddleware     EventPlace = "MIDDLEWARE"
-	EventPlaceAuthMiddleware EventPlace = "AUTH_MIDDLEWARE"
-	EventPlaceSystem         EventPlace = "SYSTEM"
-	EventPlaceRedis          EventPlace = "REDIS"
+	EventPlaceStore           EventPlace = "STORE"
+	EventPlaceHandler         EventPlace = "HANDLER"
+	EventPlaceService         EventPlace = "SERVICE"
+	EventPlaceMiddleware      EventPlace = "MIDDLEWARE"
+	EventPlaceAuthMiddleware  EventPlace = "AUTH_MIDDLEWARE"
+	EventPlaceSystem          EventPlace = "SYSTEM"
+	EventPlaceRedis           EventPlace = "REDIS"
+	EventPlaceGRPCInterceptor EventPlace = "GRPC_INTERCEPTOR"
 )
 
 type AuditEvent struct {
