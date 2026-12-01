@@ -70,7 +70,7 @@
 
 ---
 
-### [x] P0-5. Пароль сохранялся в БД в открытом виде
+### [ x ] P0-5. Пароль сохранялся в БД в открытом виде
 **Где:** [`service/userService.go`](service/userService.go:595)
 
 Исправлено: `oc.UserData.Password = hash` перед `Create`. Хеш также остаётся в `oc.HashPass`.
