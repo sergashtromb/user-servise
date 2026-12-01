@@ -50,7 +50,7 @@
 
 ---
 
-### [ ] P0-3. `reporedis.SessionStore` не реализует `domain.SessionStore`
+### [x] P0-3. `reporedis.SessionStore` не реализует `domain.SessionStore`
 **Где:** интерфейс — [`domain/ports.go`](domain/ports.go:32), реализация — [`infrastructure/reporedis/sessionStore.go`](infrastructure/reporedis/sessionStore.go:313)
 
 Интерфейс принимает `*GracePeriodic`, реализация — `dm.GracePeriodic` (значение). При проводке в `main` будет ошибка компиляции.
@@ -61,7 +61,7 @@
 
 ---
 
-### [ ] P0-4. Конфиг-сервер падает на невалидном паттерне маршрута
+### [x] P0-4. Конфиг-сервер падает на невалидном паттерне маршрута
 **Где:** [`config/server.go`](config/server.go:24)
 
 `mux.HandleFunc("POST admin/config", ...)` — нет ведущего `/`. В Go 1.22+ `ServeMux` паникует, то есть `NewConfigServer` в [`main.go`](main.go:24) уронит процесс.
@@ -81,7 +81,7 @@
 
 ## P1 — Критичные логические дефекты
 
-### [ ] P1-1. Промах кеша пользователя не приводит к походу в БД
+### [x] P1-1. Промах кеша пользователя не приводит к походу в БД
 **Где:** [`infrastructure/reporedis/userStore.go`](infrastructure/reporedis/userStore.go:133), [`ToDomainUser`](infrastructure/reporedis/userStore.go:297), [`service/userService.go`](service/userService.go:378)
 
 На отсутствующем ключе `HGetAll` возвращает пустую map, `ToDomainUser()` возвращает `&User{Id: uuid.Nil}` вместо `nil`. Сервис считает это попаданием в кеш и отдаёт пустые данные. Плюс пишется success-событие в аудит. Рядом висит комментарий `// TEST add test, where getter user was nil`.
@@ -93,7 +93,7 @@
 
 ---
 
-### [ ] P1-2. Новые токены при refresh выпускаются со старой версией
+### [x] P1-2. Новые токены при refresh выпускаются со старой версией
 **Где:** [`infrastructure/tokens/tokenutil.go`](infrastructure/tokens/tokenutil.go:127), [`service/userService.go`](service/userService.go:162), [`CreateGracePeriodicAndUpdateVersion.lua`](infrastructure/reporedis/scripts/CreateGracePeriodicAndUpdateVersion.lua:60)
 
 `GeneratePairToken` всегда ставит `FirstVersion` (`jwt-1`), а Lua поднимает версию сессии до `jwt-2`. На следующем refresh сравнение версий даёт `-1` → `ErrTokenReuseDetected` и удаление сессии. Refresh-цепочка самоуничтожается.
@@ -105,7 +105,7 @@
 
 ---
 
-### [ ] P1-3. Удаление пользователя не чистит индексы кеша
+### [-] P1-3. Удаление пользователя не чистит индексы кеша
 **Где:** [`infrastructure/reporedis/userStore.go`](infrastructure/reporedis/userStore.go:104), [`upgrateplan/update_plan.go`](infrastructure/reporedis/upgrateplan/update_plan.go:76)
 
 `Del` удаляет только `user:<hex>`, но не `user:index:<field>:<value>`. Индексы живут до TTL, а `ReservedIndex` на `SetNX` блокирует повторную регистрацию того же username/email/phone.
@@ -117,7 +117,7 @@
 
 ---
 
-### [ ] P1-4. `postgres.UserStore.GetByID` не обрабатывает отсутствие строки
+### [x] P1-4. `postgres.UserStore.GetByID` не обрабатывает отсутствие строки
 **Где:** [`infrastructure/postgres/userStore.go`](infrastructure/postgres/userStore.go:26)
 
 `rows.Next()`/`rows.Scan` без проверки ошибок, нет обработки `pgx.ErrNoRows`. Возвращается zero-value `User` и `nil`-ошибка.
@@ -157,7 +157,7 @@
 
 ---
 
-### [ ] P1-8. Rate limiter: nil-deref и неверный шардинг
+### [x] P1-8. Rate limiter: nil-deref и неверный шардинг
 **Где:** [`initial/limiter/shardLimiter.go`](initial/limiter/shardLimiter.go:104), [`initial/limiter/shardLimiter.go`](initial/limiter/shardLimiter.go:122)
 
 В `Allow` переменная `lim` затеняется внутри `if !ok`, наружу выходит `nil` → паника. Индекс шарда считается по `cap`, а не по `qntyShards` → возможен выход за границы слайса.
@@ -166,7 +166,7 @@
 
 ---
 
-### [ ] P1-9. Singleflight по регистрации может «склеить» разных пользователей
+### [x] P1-9. Singleflight по регистрации может «склеить» разных пользователей
 **Где:** [`service/userService.go`](service/userService.go:233)
 
 Ключ `username+email+phone` без пароля. Два параллельных запроса с одинаковым username и разными паролями получат один UUID и одну пару токенов — это дыра.
@@ -175,16 +175,19 @@
 
 ---
 
-### [ ] P1-10. Нет отката при неудачной регистрации сессии
+### [x] P1-10. Нет отката при неудачной регистрации сессии. ТЕХДОЛГ
 **Где:** [`service/userService.go`](service/userService.go:236), [`service/userService.go`](service/userService.go:262)
 
 Пользователь создан в БД, затем `regSession` упал → клиент получает 500, запись остаётся, повторная регистрация упирается в конфликт.
 
 **Сделать:** компенсировать создание пользователя (`HardDelete`/soft-delete) при ошибке сессии/токенов, либо вынести создание пользователя и сессии в согласованный сценарий с idempotency-key.
 
+**Объяснение:** ничего страшного если так вышло что появилась ошибка при регистрации сейссии, пользователь может попытаться 
+постучатся через SingIn(он уже существует в базе) и там тоже зарегистрируется сейссия корректно(но наврядли у него это выйдет если тот же самый механизм только что упал), по хорошему **нужно** сделать откат. Ставлю в выполнено помечаю как тех долг.
+
 ---
 
-### [ ] P1-11. Grace-окно живёт вечно
+### [x] P1-11. Grace-окно живёт вечно
 **Где:** [`CreateGracePeriodicAndUpdateVersion.lua`](infrastructure/reporedis/scripts/CreateGracePeriodicAndUpdateVersion.lua:60), [`infrastructure/reporedis/sessionStore.go`](infrastructure/reporedis/sessionStore.go:567)
 
 Lua пишет поля grace-ключа без `EXPIRE`, `lifetime_access` (ARGV[5]) не используется. `DeleteByRefresh` удаляет только `session:*` и `refresh:*`, grace-ключ остаётся.

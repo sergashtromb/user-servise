@@ -73,9 +73,9 @@ func TestUpdateRefreshToken(t *testing.T) {
 
 	tu := tokens.NewTokenUtil(cm)
 
-	_, refresh1, _ := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1)
-	accessNew1, refreshNew1, _ := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1)
-	_, _, _ = tu.GeneratePairToken(userId1, familyId2, deviceId2, agent2)
+	_, refresh1, _ := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1, "")
+	accessNew1, refreshNew1, _ := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1, "")
+	_, _, _ = tu.GeneratePairToken(userId1, familyId2, deviceId2, agent2, "")
 
 	// expired refresh token
 	expiredRefreshClaims := &tokens.RefreshToken{
@@ -1740,7 +1740,7 @@ func TestAuthentication(t *testing.T) {
 		SignedString(cm.Get().TokenConf.AccessBt)
 
 	// Валидный access токен
-	access1, _, err := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1)
+	access1, _, err := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1, "")
 	if err != nil {
 		t.Fatalf("failed generate pair token: %v", err)
 	}
@@ -2279,7 +2279,7 @@ func TestGetUserData(t *testing.T) {
 	userId1 := uuid.NewV7()
 	familyId1 := uuid.NewV7()
 
-	access1, _, err := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1)
+	access1, _, err := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1, "")
 	if err != nil {
 		t.Fatalf("failed generate pair token: %v", err)
 	}
@@ -2926,7 +2926,7 @@ func TestUpdateUserData(t *testing.T) {
 	userId1 := uuid.NewV7()
 	familyId1 := uuid.NewV7()
 
-	access1, _, err := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1)
+	access1, _, err := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1, "")
 	if err != nil {
 		t.Fatalf("failed generate pair token: %v", err)
 	}
@@ -3688,7 +3688,7 @@ func TestDeleteUser(t *testing.T) {
 	userId1 := uuid.NewV7()
 	familyId1 := uuid.NewV7()
 
-	access1, _, err := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1)
+	access1, _, err := tu.GeneratePairToken(userId1, familyId1, deviceId1, agent1, "")
 	if err != nil {
 		t.Fatalf("failed generate pair token: %v", err)
 	}
@@ -4060,8 +4060,8 @@ func TestLogout(t *testing.T) {
 		// является ли тест ошибкой
 		IsError bool
 		// параметры запроса
-		IpReq     string
-		AgentReq  string
+		IpReq       string
+		AgentReq    string
 		DeviceIdReq string
 		// ожидаемый статус ответа
 		ExpectedStatus int
@@ -4103,15 +4103,15 @@ func TestLogout(t *testing.T) {
 
 	table := map[string]TableTest{
 		"correct_logout": {
-			Comm:              "сессия найдена, успешно удалена по familyId, возвращает 200 OK",
-			IsError:           false,
-			IpReq:             "1.1.1.1:5432",
-			AgentReq:          "chrome windows 10",
-			DeviceIdReq:       "12345",
-			ExpectedStatus:    http.StatusOK,
-			ExpectedBody:      nil,
-			MethodMustCall:    []string{"DeleteByRefresh"},
-			MethodNoCall:      buildNoCall("DeleteByRefresh"),
+			Comm:           "сессия найдена, успешно удалена по familyId, возвращает 200 OK",
+			IsError:        false,
+			IpReq:          "1.1.1.1:5432",
+			AgentReq:       "chrome windows 10",
+			DeviceIdReq:    "12345",
+			ExpectedStatus: http.StatusOK,
+			ExpectedBody:   nil,
+			MethodMustCall: []string{"DeleteByRefresh"},
+			MethodNoCall:   buildNoCall("DeleteByRefresh"),
 			fnSetUpMock: func() {
 				resetMock(&sessionStore.Mock, t)
 				sessionStore.On("DeleteByRefresh", context.Background(), userId1, familyId1).
@@ -4121,15 +4121,15 @@ func TestLogout(t *testing.T) {
 			fnCheckMethods: checkMethods,
 		},
 		"session_not_found": {
-			Comm:              "сессия по familyId не найдена (ErrNotFound) — возвращает 204 NoContent, это не ошибка",
-			IsError:           false,
-			IpReq:             "1.1.1.1:5432",
-			AgentReq:          "chrome windows 10",
-			DeviceIdReq:       "12345",
-			ExpectedStatus:    http.StatusNoContent,
-			ExpectedBody:      nil,
-			MethodMustCall:    []string{"DeleteByRefresh"},
-			MethodNoCall:      buildNoCall("DeleteByRefresh"),
+			Comm:           "сессия по familyId не найдена (ErrNotFound) — возвращает 204 NoContent, это не ошибка",
+			IsError:        false,
+			IpReq:          "1.1.1.1:5432",
+			AgentReq:       "chrome windows 10",
+			DeviceIdReq:    "12345",
+			ExpectedStatus: http.StatusNoContent,
+			ExpectedBody:   nil,
+			MethodMustCall: []string{"DeleteByRefresh"},
+			MethodNoCall:   buildNoCall("DeleteByRefresh"),
 			fnSetUpMock: func() {
 				resetMock(&sessionStore.Mock, t)
 				sessionStore.On("DeleteByRefresh", context.Background(), userId1, familyId1).
@@ -4139,14 +4139,14 @@ func TestLogout(t *testing.T) {
 			fnCheckMethods: checkMethods,
 		},
 		"redis_error": {
-			Comm:              "DeleteByRefresh вернул ошибку Redis — возвращает 500 InternalServerError",
-			IsError:           true,
-			IpReq:             "1.1.1.1:5432",
-			AgentReq:          "chrome windows 10",
-			DeviceIdReq:       "12345",
-			ExpectedStatus:    http.StatusInternalServerError,
-			MethodMustCall:    []string{"DeleteByRefresh"},
-			MethodNoCall:      buildNoCall("DeleteByRefresh"),
+			Comm:           "DeleteByRefresh вернул ошибку Redis — возвращает 500 InternalServerError",
+			IsError:        true,
+			IpReq:          "1.1.1.1:5432",
+			AgentReq:       "chrome windows 10",
+			DeviceIdReq:    "12345",
+			ExpectedStatus: http.StatusInternalServerError,
+			MethodMustCall: []string{"DeleteByRefresh"},
+			MethodNoCall:   buildNoCall("DeleteByRefresh"),
 			fnSetUpMock: func() {
 				resetMock(&sessionStore.Mock, t)
 				sessionStore.On("DeleteByRefresh", context.Background(), userId1, familyId1).
@@ -4243,8 +4243,9 @@ func TestLogout(t *testing.T) {
 // LogoutAll всегда возвращает 200 при успехе, так как удаляет все сессии пользователя целиком.
 //
 // Tests:
-//		correct_logout_all        - все сессии пользователя успешно удалены, возвращает 200 OK
-//		redis_error               - DeleteAll вернул ошибку Redis, возвращает 500
+//
+//	correct_logout_all        - все сессии пользователя успешно удалены, возвращает 200 OK
+//	redis_error               - DeleteAll вернул ошибку Redis, возвращает 500
 func TestLogoutAll(t *testing.T) {
 	util.LoadEnvFile()
 	cm := config.NewConfigManager()
@@ -4328,14 +4329,14 @@ func TestLogoutAll(t *testing.T) {
 
 	table := map[string]TableTest{
 		"correct_logout_all": {
-			Comm:              "все сессии пользователя успешно удалены по userId, возвращает 200 OK",
-			IsError:           false,
-			IpReq:             "1.1.1.1:5432",
-			AgentReq:          "chrome windows 10",
-			DeviceIdReq:       "12345",
-			ExpectedStatus:    http.StatusOK,
-			MethodMustCall:    []string{"DeleteAll"},
-			MethodNoCall:      buildNoCall("DeleteAll"),
+			Comm:           "все сессии пользователя успешно удалены по userId, возвращает 200 OK",
+			IsError:        false,
+			IpReq:          "1.1.1.1:5432",
+			AgentReq:       "chrome windows 10",
+			DeviceIdReq:    "12345",
+			ExpectedStatus: http.StatusOK,
+			MethodMustCall: []string{"DeleteAll"},
+			MethodNoCall:   buildNoCall("DeleteAll"),
 			fnSetUpMock: func() {
 				resetMock(&sessionStore.Mock, t)
 				sessionStore.On("DeleteAll", context.Background(), userId1).
@@ -4345,14 +4346,14 @@ func TestLogoutAll(t *testing.T) {
 			fnCheckMethods: checkMethods,
 		},
 		"redis_error": {
-			Comm:              "DeleteAll вернул ошибку Redis — возвращает 500 InternalServerError",
-			IsError:           true,
-			IpReq:             "1.1.1.1:5432",
-			AgentReq:          "chrome windows 10",
-			DeviceIdReq:       "12345",
-			ExpectedStatus:    http.StatusInternalServerError,
-			MethodMustCall:    []string{"DeleteAll"},
-			MethodNoCall:      buildNoCall("DeleteAll"),
+			Comm:           "DeleteAll вернул ошибку Redis — возвращает 500 InternalServerError",
+			IsError:        true,
+			IpReq:          "1.1.1.1:5432",
+			AgentReq:       "chrome windows 10",
+			DeviceIdReq:    "12345",
+			ExpectedStatus: http.StatusInternalServerError,
+			MethodMustCall: []string{"DeleteAll"},
+			MethodNoCall:   buildNoCall("DeleteAll"),
 			fnSetUpMock: func() {
 				resetMock(&sessionStore.Mock, t)
 				sessionStore.On("DeleteAll", context.Background(), userId1).

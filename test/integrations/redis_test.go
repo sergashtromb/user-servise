@@ -1815,7 +1815,7 @@ func TestCreateGracePeriodic(t *testing.T) {
 
 			val.fnReady()
 
-			err := sessionStore.CreateGracePeriodic(context.TODO(), val.UserId, val.FamilyId, val.gracePeriodic)
+			err := sessionStore.CreateGracePeriodic(context.TODO(), val.UserId, val.FamilyId, &val.gracePeriodic)
 			if val.IsError {
 				if !val.Err.Is(err) {
 					t.Errorf("fail errors dont equal want %v have %v", val.Err, err)

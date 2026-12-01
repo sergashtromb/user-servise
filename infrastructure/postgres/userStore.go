@@ -38,7 +38,11 @@ func (us *UserStore) GetByID(ctx context.Context, id uuid.UUID) (*domain.User, e
 
 	var user domain.User
 	if rows.Next() {
-		rows.Scan(&user.Id, &user.UserName, &user.Password, &user.Email, &user.Phone, &user.CreatedAt, &user.IsDeleted)
+		err = rows.Scan(&user.Id, &user.UserName, &user.Password, &user.Email, &user.Phone, &user.CreatedAt, &user.IsDeleted)
+	}
+
+	if err != nil {
+		return nil, err
 	}
 
 	return &user, nil

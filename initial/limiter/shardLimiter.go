@@ -103,7 +103,7 @@ func (sl *ShardLimiter) Allow(ip string) bool {
 
 	lim, ok := shard.data[ip]
 	if !ok {
-		lim := NewShellLimiter(sl.speedFill, sl.cap)
+		lim = NewShellLimiter(sl.speedFill, sl.cap)
 		shard.data[ip] = lim
 	}
 

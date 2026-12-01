@@ -159,7 +159,7 @@ func (us *UserService) UpdateRefreshToken(oc *dm.OperationContext, refresh strin
 	access, refresh, err := us.sessionStore.GetFromGracePeriodic(oc.Ctx, session.UserId, tokenData.FamilyId, newVer)
 	if custerr.ErrGracePeriodicNoExists.Is(err) {
 
-		newAccess, newRefresh, err := us.tokenUtil.GeneratePairToken(session.UserId, tokenData.FamilyId, session.DeviceId, session.Agent)
+		newAccess, newRefresh, err := us.tokenUtil.GeneratePairToken(session.UserId, tokenData.FamilyId, session.DeviceId, session.Agent, newVer)
 		if err != nil {
 			us.logFailEvent(oc.Ctx, dm.EventGetSessionUserFailed, err.Error(), oc.Hexid, oc.TraceId)
 			return nil, &dm.ErrInternalServerError
@@ -230,7 +230,7 @@ func (us *UserService) RegistrationUser(oc *dm.OperationContext) (*dm.OperationT
 		return nil, err
 	}
 
-	key := fmt.Sprintf("%s%s%s", oc.UserData.UserName, oc.UserData.Email, oc.UserData.Phone)
+	key := fmt.Sprintf("%s%s%s%s", oc.UserData.UserName, oc.UserData.Email, oc.UserData.Phone, oc.HashPass)
 
 	idDt, dbErr, _ := us.sgr.Do(key, func() (any, error) {
 		id, err := us.userStore.Create(context.WithoutCancel(oc.Ctx), oc.UserData)
@@ -548,7 +548,7 @@ func (us *UserService) regSession(oc *dm.OperationContext, eventType domain.Even
 
 func (us *UserService) genTokens(oc *dm.OperationContext, eventType domain.EventType) (string, string, *dm.OperationError) {
 
-	access, refresh, err := us.tokenUtil.GeneratePairToken(oc.UserData.Id, oc.FamilyId, oc.DeviceId, oc.Agent)
+	access, refresh, err := us.tokenUtil.GeneratePairToken(oc.UserData.Id, oc.FamilyId, oc.DeviceId, oc.Agent, "")
 	if err != nil {
 
 		cherr := us.rollbackForCache(oc.Ctx, oc.UserData.Id, oc.FamilyId)

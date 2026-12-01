@@ -63,3 +63,5 @@ redis.call("HSET", sess_key, field_last_update, time_now)
 redis.call("HSET", grace_periodic_key, field_version, new_version)
 redis.call("HSET", grace_periodic_key, field_access, access_token)
 redis.call("HSET", grace_periodic_key, field_refresh, refresh_token)
+
+redis.call("EXPIRE", grace_periodic_key, 30)

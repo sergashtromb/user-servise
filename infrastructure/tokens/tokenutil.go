@@ -98,7 +98,7 @@ func NewTokenUtil(cm *config.ConfigManager) *TokenUtil {
 	}
 }
 
-func (tu *TokenUtil) GeneratePairToken(userId, familyId uuid.UUID, deviceId, agent string) (string, string, error) {
+func (tu *TokenUtil) GeneratePairToken(userId, familyId uuid.UUID, deviceId, agent, version string) (string, string, error) {
 
 	errFE := ErrFieldEmpty.Clone()
 	if userId == uuid.Nil() {
@@ -121,11 +121,15 @@ func (tu *TokenUtil) GeneratePairToken(userId, familyId uuid.UUID, deviceId, age
 		return "", "", errFE
 	}
 
+	if version == "" {
+		version = FirstVersion
+	}
+
 	accessSecret := tu.cm.Get().TokenConf.AccessBt
 	refreshSecret := tu.cm.Get().TokenConf.RefreshBt
 
-	accessClaims := NewAccessToken(userId, familyId, deviceId, agent, FirstVersion, tu.cm.Get().TokenConf.AccessLifeTime)
-	refreshClaims := NewRefreshToken(userId, familyId, FirstVersion, tu.cm.Get().TokenConf.RefreshLifeTime)
+	accessClaims := NewAccessToken(userId, familyId, deviceId, agent, version, tu.cm.Get().TokenConf.AccessLifeTime)
+	refreshClaims := NewRefreshToken(userId, familyId, version, tu.cm.Get().TokenConf.RefreshLifeTime)
 
 	access := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims)
 	signedAccess, err := access.SignedString(accessSecret)

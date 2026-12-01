@@ -385,7 +385,7 @@ func TestGeneratePairTokenAuthMiddleWare(t *testing.T) {
 	for _, val := range table {
 
 		t.Run(val.Name, func(t *testing.T) {
-			access, refresh, err := tu.GeneratePairToken(val.UserId, val.FamilyId, val.DeviceId, val.Agent)
+			access, refresh, err := tu.GeneratePairToken(val.UserId, val.FamilyId, val.DeviceId, val.Agent, "")
 			if val.IsError {
 				if err == nil {
 					t.Errorf("fail generate pair token should return error")
@@ -894,28 +894,28 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 	}
 
 	table := []struct {
-		Name             string
-		Comm             string
-		IsError          bool
-		UserId           uuid.UUID
-		FamilyId         uuid.UUID
-		DeviceId         string
-		Agent            string
-		Exp              time.Time
-		IssAt            time.Time
-		Iss              string
-		IpReq            string
-		AgentReq         string
-		DeviceIdReq      string
-		XForwardedFor    string
-		XRealIp          string
-		Forwarded        string
-		SessionIp        string
-		Sessions         *domain.Session
-		MethodMustCall   []string
-		MethodNoCall     []string
-		fnSetUpMock      func()
-		fnGetRespResult  func() *ResponseResult
+		Name            string
+		Comm            string
+		IsError         bool
+		UserId          uuid.UUID
+		FamilyId        uuid.UUID
+		DeviceId        string
+		Agent           string
+		Exp             time.Time
+		IssAt           time.Time
+		Iss             string
+		IpReq           string
+		AgentReq        string
+		DeviceIdReq     string
+		XForwardedFor   string
+		XRealIp         string
+		Forwarded       string
+		SessionIp       string
+		Sessions        *domain.Session
+		MethodMustCall  []string
+		MethodNoCall    []string
+		fnSetUpMock     func()
+		fnGetRespResult func() *ResponseResult
 	}{
 		{
 			Name:           "correct_request",
@@ -1221,24 +1221,24 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			},
 		},
 		{
-			Name:            "ip_from_x_forwarded_for",
-			Comm:            "should extract real IP from X-Forwarded-For header",
-			IsError:         false,
-			UserId:          id1,
-			FamilyId:        familyId1,
-			DeviceId:        "12345",
-			Agent:           "chrome",
-			Exp:             time.Now().Add(15 * time.Minute),
-			IssAt:           time.Now(),
-			Iss:             tokens.Issuer,
-			IpReq:           "10.0.0.1:9999",
-			XForwardedFor:   "203.0.113.50, 70.41.3.18, 150.172.238.176",
-			AgentReq:        "chrome",
-			DeviceIdReq:     "12345",
-			SessionIp:       "203.0.113.50",
-			MethodMustCall:  []string{"GetSessionByFamilyId"},
-			MethodNoCall:    []string{},
-			Sessions:        &trueSessionWithIp203,
+			Name:           "ip_from_x_forwarded_for",
+			Comm:           "should extract real IP from X-Forwarded-For header",
+			IsError:        false,
+			UserId:         id1,
+			FamilyId:       familyId1,
+			DeviceId:       "12345",
+			Agent:          "chrome",
+			Exp:            time.Now().Add(15 * time.Minute),
+			IssAt:          time.Now(),
+			Iss:            tokens.Issuer,
+			IpReq:          "10.0.0.1:9999",
+			XForwardedFor:  "203.0.113.50, 70.41.3.18, 150.172.238.176",
+			AgentReq:       "chrome",
+			DeviceIdReq:    "12345",
+			SessionIp:      "203.0.113.50",
+			MethodMustCall: []string{"GetSessionByFamilyId"},
+			MethodNoCall:   []string{},
+			Sessions:       &trueSessionWithIp203,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1256,24 +1256,24 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			},
 		},
 		{
-			Name:            "ip_from_x_forwarded_for_single",
-			Comm:            "should extract single IP from X-Forwarded-For",
-			IsError:         false,
-			UserId:          id1,
-			FamilyId:        familyId1,
-			DeviceId:        "12345",
-			Agent:           "chrome",
-			Exp:             time.Now().Add(15 * time.Minute),
-			IssAt:           time.Now(),
-			Iss:             tokens.Issuer,
-			IpReq:           "10.0.0.1:9999",
-			XForwardedFor:   "198.51.100.23",
-			AgentReq:        "chrome",
-			DeviceIdReq:     "12345",
-			SessionIp:       "198.51.100.23",
-			MethodMustCall:  []string{"GetSessionByFamilyId"},
-			MethodNoCall:    []string{},
-			Sessions:        &trueSessionWithIp198,
+			Name:           "ip_from_x_forwarded_for_single",
+			Comm:           "should extract single IP from X-Forwarded-For",
+			IsError:        false,
+			UserId:         id1,
+			FamilyId:       familyId1,
+			DeviceId:       "12345",
+			Agent:          "chrome",
+			Exp:            time.Now().Add(15 * time.Minute),
+			IssAt:          time.Now(),
+			Iss:            tokens.Issuer,
+			IpReq:          "10.0.0.1:9999",
+			XForwardedFor:  "198.51.100.23",
+			AgentReq:       "chrome",
+			DeviceIdReq:    "12345",
+			SessionIp:      "198.51.100.23",
+			MethodMustCall: []string{"GetSessionByFamilyId"},
+			MethodNoCall:   []string{},
+			Sessions:       &trueSessionWithIp198,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1291,24 +1291,24 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			},
 		},
 		{
-			Name:            "ip_from_x_real_ip_fallback",
-			Comm:            "should use X-Real-IP when X-Forwarded-For is empty",
-			IsError:         false,
-			UserId:          id1,
-			FamilyId:        familyId1,
-			DeviceId:        "12345",
-			Agent:           "chrome",
-			Exp:             time.Now().Add(15 * time.Minute),
-			IssAt:           time.Now(),
-			Iss:             tokens.Issuer,
-			IpReq:           "10.0.0.1:9999",
-			XRealIp:         "192.0.2.1",
-			AgentReq:        "chrome",
-			DeviceIdReq:     "12345",
-			SessionIp:       "192.0.2.1",
-			MethodMustCall:  []string{"GetSessionByFamilyId"},
-			MethodNoCall:    []string{},
-			Sessions:        &trueSessionWithIp192,
+			Name:           "ip_from_x_real_ip_fallback",
+			Comm:           "should use X-Real-IP when X-Forwarded-For is empty",
+			IsError:        false,
+			UserId:         id1,
+			FamilyId:       familyId1,
+			DeviceId:       "12345",
+			Agent:          "chrome",
+			Exp:            time.Now().Add(15 * time.Minute),
+			IssAt:          time.Now(),
+			Iss:            tokens.Issuer,
+			IpReq:          "10.0.0.1:9999",
+			XRealIp:        "192.0.2.1",
+			AgentReq:       "chrome",
+			DeviceIdReq:    "12345",
+			SessionIp:      "192.0.2.1",
+			MethodMustCall: []string{"GetSessionByFamilyId"},
+			MethodNoCall:   []string{},
+			Sessions:       &trueSessionWithIp192,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1326,25 +1326,25 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			},
 		},
 		{
-			Name:            "ip_x_forwarded_for_takes_priority",
-			Comm:            "X-Forwarded-For should take priority over X-Real-IP",
-			IsError:         false,
-			UserId:          id1,
-			FamilyId:        familyId1,
-			DeviceId:        "12345",
-			Agent:           "chrome",
-			Exp:             time.Now().Add(15 * time.Minute),
-			IssAt:           time.Now(),
-			Iss:             tokens.Issuer,
-			IpReq:           "10.0.0.1:9999",
-			XForwardedFor:   "100.200.50.10",
-			XRealIp:         "100.200.50.99",
-			AgentReq:        "chrome",
-			DeviceIdReq:     "12345",
-			SessionIp:       "100.200.50.10",
-			MethodMustCall:  []string{"GetSessionByFamilyId"},
-			MethodNoCall:    []string{},
-			Sessions:        &trueSessionWithIp100,
+			Name:           "ip_x_forwarded_for_takes_priority",
+			Comm:           "X-Forwarded-For should take priority over X-Real-IP",
+			IsError:        false,
+			UserId:         id1,
+			FamilyId:       familyId1,
+			DeviceId:       "12345",
+			Agent:          "chrome",
+			Exp:            time.Now().Add(15 * time.Minute),
+			IssAt:          time.Now(),
+			Iss:            tokens.Issuer,
+			IpReq:          "10.0.0.1:9999",
+			XForwardedFor:  "100.200.50.10",
+			XRealIp:        "100.200.50.99",
+			AgentReq:       "chrome",
+			DeviceIdReq:    "12345",
+			SessionIp:      "100.200.50.10",
+			MethodMustCall: []string{"GetSessionByFamilyId"},
+			MethodNoCall:   []string{},
+			Sessions:       &trueSessionWithIp100,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1362,24 +1362,24 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			},
 		},
 		{
-			Name:            "ip_session_mismatch_x_forwarded_for",
-			Comm:            "should return SESSION_COMPROMISED when extracted IP from X-Forwarded-For doesn't match session",
-			IsError:         true,
-			UserId:          id1,
-			FamilyId:        familyId1,
-			DeviceId:        "12345",
-			Agent:           "chrome",
-			Exp:             time.Now().Add(15 * time.Minute),
-			IssAt:           time.Now(),
-			Iss:             tokens.Issuer,
-			IpReq:           "10.0.0.1:9999",
-			XForwardedFor:   "5.5.5.5",
-			AgentReq:        "chrome",
-			DeviceIdReq:     "12345",
-			SessionIp:       "1.1.1.1",
-			MethodMustCall:  []string{"GetSessionByFamilyId"},
-			MethodNoCall:    []string{},
-			Sessions:        &trueSession,
+			Name:           "ip_session_mismatch_x_forwarded_for",
+			Comm:           "should return SESSION_COMPROMISED when extracted IP from X-Forwarded-For doesn't match session",
+			IsError:        true,
+			UserId:         id1,
+			FamilyId:       familyId1,
+			DeviceId:       "12345",
+			Agent:          "chrome",
+			Exp:            time.Now().Add(15 * time.Minute),
+			IssAt:          time.Now(),
+			Iss:            tokens.Issuer,
+			IpReq:          "10.0.0.1:9999",
+			XForwardedFor:  "5.5.5.5",
+			AgentReq:       "chrome",
+			DeviceIdReq:    "12345",
+			SessionIp:      "1.1.1.1",
+			MethodMustCall: []string{"GetSessionByFamilyId"},
+			MethodNoCall:   []string{},
+			Sessions:       &trueSession,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).

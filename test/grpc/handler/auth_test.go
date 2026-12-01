@@ -118,6 +118,7 @@ func assertCalls(t *testing.T, mustCall, noCall []string, mocks ...*mock.Mock) {
 //
 //	returns_empty_without_operation_context — handler не падает и возвращает Empty, nil
 //	returns_empty_with_operation_context    — при наличии OperationContext возвращает Empty, nil
+//
 // ============================================================================
 func TestAuthentication(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -171,6 +172,7 @@ func TestAuthentication(t *testing.T) {
 //	db_error                     - userStore.Create вернул generic error → Internal
 //	session_registration_fail    - sessionStore.Registration упал → Internal
 //	missing_operation_context    - нет OperationContext → Internal
+//
 // ============================================================================
 func TestRegistration(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -403,6 +405,7 @@ func TestRegistration(t *testing.T) {
 //	db_error                  - GetByOpt вернул generic error → Internal
 //	session_registration_fail - sessionStore.Registration упал → Internal
 //	missing_operation_context - нет OperationContext → Internal
+//
 // ============================================================================
 func TestSingIn(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -605,6 +608,7 @@ func TestSingIn(t *testing.T) {
 //	user_not_found_in_db        - БД ErrUserDontExist → NotFound
 //	db_error                    - БД generic error → Internal
 //	missing_operation_context   - нет OperationContext → Internal
+//
 // ============================================================================
 func TestGetUserData(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -788,6 +792,7 @@ func TestGetUserData(t *testing.T) {
 //	db_error_on_update        - userStore.Update generic error → Internal
 //	cache_update_error_best_effort - ошибка cache Update не ломает ответ
 //	missing_operation_context - нет OperationContext → Internal
+//
 // ============================================================================
 func TestUpdateUserData(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -802,16 +807,16 @@ func TestUpdateUserData(t *testing.T) {
 	}
 
 	type updateCase struct {
-		comm           string
-		withOC         bool
-		username       *string
-		email          *string
-		phone          *string
-		updateErr      error
-		cacheErr       error
-		wantCode       codes.Code
-		wantMsg        string
-		wantDBUpdate   bool
+		comm            string
+		withOC          bool
+		username        *string
+		email           *string
+		phone           *string
+		updateErr       error
+		cacheErr        error
+		wantCode        codes.Code
+		wantMsg         string
+		wantDBUpdate    bool
 		wantCacheUpdate bool
 	}
 
@@ -984,6 +989,7 @@ func TestUpdateUserData(t *testing.T) {
 //	cache_del_error      - Del вернул ошибку → Internal
 //	session_delete_error - DeleteAll упал, но ответ успешный (best effort)
 //	missing_operation_context - нет OperationContext → Internal
+//
 // ============================================================================
 func TestDeleteUser(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -1081,6 +1087,7 @@ func TestDeleteUser(t *testing.T) {
 //	session_not_found - DeleteByRefresh ErrNotFound → Empty (не ошибка)
 //	redis_error       - DeleteByRefresh generic error → Internal
 //	missing_operation_context - нет OperationContext → Internal
+//
 // ============================================================================
 func TestLogout(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -1164,6 +1171,7 @@ func TestLogout(t *testing.T) {
 //	correct_logout_all - DeleteAll успешен → Empty
 //	redis_error        - DeleteAll вернул ошибку → Internal
 //	missing_operation_context - нет OperationContext → Internal
+//
 // ============================================================================
 func TestLogoutAll(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -1246,6 +1254,7 @@ func TestLogoutAll(t *testing.T) {
 //	get_periodic_ver_miss_data   - GetFromGracePeriodic ErrGracePeriodicVersionMiss → Internal
 //	empty_refresh_token          - пустой refresh токен → InvalidArgument
 //	missing_operation_context    - нет OperationContext → Internal
+//
 // ============================================================================
 func TestUpdateRefreshToken(t *testing.T) {
 	cm, tu := newConfigAndTokenUtil(t)
@@ -1255,11 +1264,11 @@ func TestUpdateRefreshToken(t *testing.T) {
 	deviceId := "12345"
 	agent := "chrome win 10"
 
-	_, refresh1, err := tu.GeneratePairToken(userId, familyId, deviceId, agent)
+	_, refresh1, err := tu.GeneratePairToken(userId, familyId, deviceId, agent, "")
 	if err != nil {
 		t.Fatalf("fail generate pair token: %v", err)
 	}
-	accessNew, refreshNew, err := tu.GeneratePairToken(userId, familyId, deviceId, agent)
+	accessNew, refreshNew, err := tu.GeneratePairToken(userId, familyId, deviceId, agent, "")
 	if err != nil {
 		t.Fatalf("fail generate pair token: %v", err)
 	}

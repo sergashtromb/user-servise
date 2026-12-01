@@ -101,6 +101,7 @@ func (us *UserStore) Set(ctx context.Context, user *dm.User) error {
 	return err
 }
 
+// TODO run interate test
 func (us *UserStore) Del(ctx context.Context, id uuid.UUID) error {
 
 	traceId, ok := ctx.Value(dm.TraceKey).(string)
@@ -113,9 +114,36 @@ func (us *UserStore) Del(ctx context.Context, id uuid.UUID) error {
 
 	err := us.repo.Do(ctx, func(ctx context.Context, client *redis.Client) error {
 
-		cmd := client.Del(ctx, key)
+		getCmd := client.HGetAll(ctx, key)
+		err := getCmd.Err()
+		if err != nil {
+			strerr := err.Error()
+			event := dm.NewFailedEvent(dm.EventDeletedUser, dm.EventPlaceRedis, &strerr,
+				hexid, traceId)
+			us.audit.Log(ctx, event)
+			return err
+		}
 
-		err := cmd.Err()
+		data := getCmd.Val()
+		if len(data) == 0 {
+			return nil
+		}
+
+		userCache := UserCacheFromMapString(data)
+		iManager := userCache.GetIndexManager()
+		indexs, ok := iManager.GetIndexs()
+		if !ok {
+			return nil
+		}
+
+		txpipe := client.TxPipeline()
+		for _, index := range indexs {
+			txpipe.Del(ctx, index)
+		}
+
+		txpipe.Del(ctx, key)
+
+		_, err = txpipe.Exec(ctx)
 		if err != nil {
 			strerr := err.Error()
 			event := dm.NewFailedEvent(dm.EventDeletedUser, dm.EventPlaceRedis, &strerr,
@@ -129,7 +157,6 @@ func (us *UserStore) Del(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// TEST add test, where getter user was nil
 func (us *UserStore) Get(ctx context.Context, id uuid.UUID) (*dm.User, error) {
 
 	traceId, ok := ctx.Value(dm.TraceKey).(string)
@@ -168,7 +195,15 @@ func (us *UserStore) Get(ctx context.Context, id uuid.UUID) (*dm.User, error) {
 			return err
 		}
 
-		user = UserCacheFromMapString(data).ToDomainUser()
+		if len(data) == 0 {
+			return nil
+		}
+
+		userData := UserCacheFromMapString(data).ToDomainUser()
+
+		if userData.Id != uuid.Nil() {
+			user = userData
+		}
 
 		sucEvent := dm.NewSuccessEvent(dm.EventGetUserIntoCacheSuccess, dm.EventPlaceRedis,
 			user.Id.String(), traceId)

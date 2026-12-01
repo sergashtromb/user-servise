@@ -389,7 +389,7 @@ func TestCheckAuth(t *testing.T) {
 		validDevice = "dev-123"
 	)
 
-	validAccess, _, err := tokenUtil.GeneratePairToken(userID, familyID, validDevice, validAgent)
+	validAccess, _, err := tokenUtil.GeneratePairToken(userID, familyID, validDevice, validAgent, "")
 	if err != nil {
 		t.Fatalf("fail не удалось сгенерировать валидный access token: %v", err)
 	}

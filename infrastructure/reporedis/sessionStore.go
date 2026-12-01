@@ -310,7 +310,7 @@ func (sst *SessionStore) GetSessionByFamilyId(ctx context.Context, userId, famil
 	return session, nil
 }
 
-func (sst *SessionStore) CreateGracePeriodic(ctx context.Context, userId, familyId uuid.UUID, gracePeriodic dm.GracePeriodic) error {
+func (sst *SessionStore) CreateGracePeriodic(ctx context.Context, userId, familyId uuid.UUID, gracePeriodic *dm.GracePeriodic) error {
 
 	errBadArgs := custerr.ErrBadArgs.Clone()
 	if userId == uuid.Nil() {
