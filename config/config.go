@@ -31,6 +31,7 @@ type Config struct {
 	DataBaseConf DataBaseConfig `yaml:"data_base_config" envPrefix:"DB_"`
 	RedisConf    RedisConfig    `yaml:"redis_config" envPrefix:"RD_"`
 	TokenConf    TokensConfig   `envPrefix:"TK_"`
+	GRPCConf     GRPCConfig     `envPrefix:"GRPC_"`
 }
 
 type DataBaseConfig struct {
@@ -66,6 +67,10 @@ type TokensConfig struct {
 	RefreshLifeTime int    `env:"REFRESH_LIFE_TIME"`
 	AccessBt        []byte
 	RefreshBt       []byte
+}
+
+type GRPCConfig struct {
+	Port int `env:"PORT"`
 }
 
 func NewConfigManager() *ConfigManager {

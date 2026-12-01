@@ -592,5 +592,6 @@ func (us *UserService) addPasswordHashInExContext(oc *domain.OperationContext, e
 	}
 
 	oc.HashPass = hash
+	oc.UserData.Password = hash
 	return nil
 }

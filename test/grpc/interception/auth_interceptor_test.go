@@ -280,7 +280,7 @@ func TestSetOperationContext(t *testing.T) {
 			}
 
 			// Вызов interceptor'а
-			_, err := interceptor.SetOperationContext(ctx, nil, grpc.UnaryServerInfo{}, mockHandler)
+			_, err := interceptor.SetOperationContext(ctx, nil, &grpc.UnaryServerInfo{}, mockHandler)
 
 			// Проверка наличия/отсутствия ошибки
 			if tt.wantErr {
@@ -739,7 +739,7 @@ func TestCheckAuth(t *testing.T) {
 				ctx = metadata.NewIncomingContext(ctx, tt.md)
 			}
 
-			_, err := interceptor.CheckAuth(ctx, nil, grpc.UnaryServerInfo{}, mockHandler)
+			_, err := interceptor.CheckAuth(ctx, nil, &grpc.UnaryServerInfo{}, mockHandler)
 
 			if tt.wantErr {
 				if err == nil {

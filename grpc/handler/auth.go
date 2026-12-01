@@ -1,4 +1,4 @@
-package user_service_grpc
+package grpc_handler
 
 import (
 	"context"

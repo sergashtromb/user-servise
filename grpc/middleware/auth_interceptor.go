@@ -7,6 +7,7 @@ import (
 	constants "user_service/grpc/const"
 	"user_service/infrastructure/reporedis/custerr"
 	"user_service/infrastructure/tokens"
+	authpb "user_service/proto/user_service/v1"
 	"uuid"
 
 	"google.golang.org/grpc"
@@ -32,7 +33,7 @@ func NewAuthInterceptor(audit domain.AuditService, sessionStore domain.SessionSt
 	}
 }
 
-func (authi *AuthInterceptor) SetOperationContext(ctx context.Context, req any, info grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+func (authi *AuthInterceptor) SetOperationContext(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 
 	traceId, ok := ctx.Value(domain.TraceKey).(string)
 	if !ok {
@@ -69,7 +70,14 @@ func (authi *AuthInterceptor) SetOperationContext(ctx context.Context, req any, 
 	return handler(newCtx, req)
 }
 
-func (authi *AuthInterceptor) CheckAuth(ctx context.Context, req any, info grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+func (authi *AuthInterceptor) CheckAuth(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+
+	switch info.FullMethod {
+	case authpb.UserService_Registration_FullMethodName, authpb.UserService_SingIn_FullMethodName,
+		authpb.UserService_UpdateRefreshToken_FullMethodName:
+		return handler(ctx, req)
+	default:
+	}
 
 	oc, ok := ctx.Value(domain.OperCtxKey).(*domain.OperationContext)
 	if !ok {
