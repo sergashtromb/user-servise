@@ -1,4 +1,4 @@
-package user_service_grpc
+package grpc_middlware
 
 import (
 	"context"
@@ -98,17 +98,18 @@ func ConvertError(or *domain.OperationError) error {
 	var code codes.Code
 
 	switch or.Code {
-	case "TOKEN_EXPIRED", "TOKEN_INVALID", "AUTH_HEADER_MISSING", "USER_NOT_FOUND",
-		"SESSION_COMPROMISED", "INVALID_GRANT", "INVALID_TOKEN", "SESSION_CONTEXT_MISMATCH":
+	case "TOKEN_EXPIRED", "TOKEN_INVALID", "AUTH_HEADER_MISSING",
+		"SESSION_COMPROMISED", "INVALID_GRANT", "INVALID_TOKEN",
+		"SESSION_CONTEXT_MISMATCH", "INVALID_CREDENTIALS":
 		code = codes.Unauthenticated
 
 	case "BAD_REQUEST", "INVALID_REQUEST", "VALIDATION_ERROR":
 		code = codes.InvalidArgument
 
-	case "CONFLICT":
+	case "CONFLICT", "REGISTRATION_FAILED":
 		code = codes.AlreadyExists
 
-	case "not_found":
+	case "not_found", "USER_NOT_FOUND":
 		code = codes.NotFound
 
 	case "AUTH_SERVICE_ERROR":

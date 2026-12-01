@@ -41,7 +41,12 @@ message UserDataResponse {
   int64 created_at = 5;
 }
 
+message RefreshTokenRequest {
+  string refresh_token = 1;
+}
+
 service UserService {
+  rpc UpdateRefreshToken(RefreshTokenRequest) returns (AuthResponse);
   rpc Registration(RegistrationRequest) returns (AuthResponse);
   rpc SingIn(SingInRequest) returns (AuthResponse);
   rpc Authentication(google.protobuf.Empty) returns (google.protobuf.Empty);

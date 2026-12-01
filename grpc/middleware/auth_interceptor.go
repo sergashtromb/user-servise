@@ -1,4 +1,4 @@
-package user_service_grpc
+package grpc_middlware
 
 import (
 	"context"
@@ -64,7 +64,7 @@ func (authi *AuthInterceptor) SetOperationContext(ctx context.Context, req any, 
 	}
 	oc.DeviceId = deviceId
 
-	newCtx := context.WithValue(ctx, domain.OperCtxKey, &oc)
+	newCtx := context.WithValue(ctx, domain.OperCtxKey, oc)
 
 	return handler(newCtx, req)
 }
