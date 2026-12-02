@@ -1,84 +1,116 @@
 package grpc_server
 
 import (
+	"errors"
+	"fmt"
+	"log/slog"
 	"net"
-	"strconv"
 	"sync"
+	"time"
 	"user_service/config"
+	"user_service/domain"
 	grpc_handler "user_service/grpc/handler"
 	grpc_middlware "user_service/grpc/middleware"
+	"user_service/infrastructure/tokens"
 	authpb "user_service/proto/user_service/v1"
+	"user_service/service"
 
 	"google.golang.org/grpc"
 )
 
-type ServerManager struct {
-	currServer *Server
-	mu         sync.Mutex
-}
-
-func NewServerManager(ai *grpc_middlware.AuthInterceptor, ci *grpc_middlware.ControlInterceptor,
-	ah *grpc_handler.AuthHandler, cm *config.ConfigManager) *ServerManager {
-
-	server := NewServer(ai, ci, ah, cm.Get().GRPCConf.Port)
-
-	return &ServerManager{
-		currServer: server,
-	}
-}
-
-func (sm *ServerManager) Start() error {
-	return sm.currServer.Start()
-}
-
-// TODO make switch port method
-
-func (sm *ServerManager) Shutdown() error {
-	return sm.currServer.Shutdown()
-}
-
 type Server struct {
-	*authpb.UnimplementedUserServiceServer
-	ai   *grpc_middlware.AuthInterceptor
-	ci   *grpc_middlware.ControlInterceptor
-	ah   *grpc_handler.AuthHandler
 	serv *grpc.Server
-	port int
+	list net.Listener
+	mu   sync.Mutex
 }
 
-func NewServer(ai *grpc_middlware.AuthInterceptor, ci *grpc_middlware.ControlInterceptor, ah *grpc_handler.AuthHandler, port int) *Server {
-	serv := grpc.NewServer(
-		grpc.ChainUnaryInterceptor(
-			ci.TraceId,
-			ci.LogRequest,
-			ci.Recovery,
-			ai.SetOperationContext,
-			ai.CheckAuth,
-		),
-	)
+func NewServer(ss domain.SessionStore, audit domain.AuditService, tt *tokens.TokenUtil) *Server {
+
+	controlI := grpc_middlware.NewControlInterceptor(audit)
+	authI := grpc_middlware.NewAuthInterceptor(audit, ss, tt)
+
 	return &Server{
-		ai:   ai,
-		ci:   ci,
-		ah:   ah,
-		port: port,
-		serv: serv,
+		serv: grpc.NewServer(
+			grpc.ChainUnaryInterceptor(
+				controlI.TraceId,
+				controlI.LogRequest,
+				controlI.Recovery,
+				authI.SetOperationContext,
+				authI.CheckAuth,
+			),
+		),
 	}
 }
 
-func (s *Server) Register() {
-	authpb.RegisterUserServiceServer(s.serv, s.ah)
+func (s *Server) Register(us *service.UserService, cm *config.ConfigManager) {
+	handler := grpc_handler.NewAuthHandler(us, cm)
+	authpb.RegisterUserServiceServer(s.serv, handler)
 }
 
-func (s *Server) Start() error {
-	lis, err := net.Listen("tcp", ":"+strconv.Itoa(s.port))
+func (s *Server) Start(port int) error {
+
+	list, err := net.Listen("tcp", fmt.Sprintf(":%v", port))
 	if err != nil {
 		return err
 	}
 
-	return s.serv.Serve(lis)
+	s.list = list
+
+	go func() {
+		if err := s.serv.Serve(s.list); err != nil && !errors.Is(err, net.ErrClosed) {
+			slog.Error("fail listener", "err", err)
+		}
+	}()
+
+	return nil
 }
 
-func (s *Server) Shutdown() error {
-	s.serv.GracefulStop()
+func (s *Server) Shutdown() {
+
+	done := make(chan struct{}, 1)
+
+	timer := time.NewTimer(5 * time.Second)
+
+	go func() {
+		s.serv.GracefulStop()
+		timer.Stop()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return
+	case <-timer.C:
+		slog.Error("fail grace stop!!!")
+		s.serv.Stop()
+		return
+	}
+}
+
+func (s *Server) SwitchPort(port int) error {
+
+	newList, err := net.Listen("tcp", fmt.Sprintf(":%v", port))
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	oldList := s.list
+	s.list = newList
+
+	go func() {
+		if err := s.serv.Serve(newList); err != nil && !errors.Is(err, net.ErrClosed) {
+			slog.Error("fail listener", "err", err)
+		}
+	}()
+
+	err = oldList.Close()
+	if err != nil && !errors.Is(err, net.ErrClosed) {
+		slog.Error("fail close connection", "err", err)
+		return err
+	}
+
 	return nil
 }

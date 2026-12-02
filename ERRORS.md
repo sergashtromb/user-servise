@@ -22,7 +22,7 @@
 
 ## P0 — Блокеры запуска и основной функциональности
 
-### [ ] P0-1. `main.go` не собирает приложение
+### [x] P0-1. `main.go` не собирает приложение
 **Где:** [`main.go`](main.go:14)
 
 Сейчас запускается только `ConfigManager` + `ConfigServer`, дальше ожидание сигнала. Не создаются и не связываются:
@@ -41,7 +41,7 @@
 
 ---
 
-### [ ] P0-2. gRPC-сервис не регистрируется
+### [x] P0-2. gRPC-сервис не регистрируется
 **Где:** [`grpc/server/server.go`](grpc/server/server.go:49), [`Register`](grpc/server/server.go:68)
 
 `authpb.RegisterUserServiceServer` не вызывается ни в `NewServer`, ни в `ServerManager`, ни в `main`.
@@ -70,7 +70,7 @@
 
 ---
 
-### [ x ] P0-5. Пароль сохранялся в БД в открытом виде
+### [x] P0-5. Пароль сохранялся в БД в открытом виде
 **Где:** [`service/userService.go`](service/userService.go:595)
 
 Исправлено: `oc.UserData.Password = hash` перед `Create`. Хеш также остаётся в `oc.HashPass`.
@@ -105,7 +105,7 @@
 
 ---
 
-### [-] P1-3. Удаление пользователя не чистит индексы кеша
+### [x] P1-3. Удаление пользователя не чистит индексы кеша
 **Где:** [`infrastructure/reporedis/userStore.go`](infrastructure/reporedis/userStore.go:104), [`upgrateplan/update_plan.go`](infrastructure/reporedis/upgrateplan/update_plan.go:76)
 
 `Del` удаляет только `user:<hex>`, но не `user:index:<field>:<value>`. Индексы живут до TTL, а `ReservedIndex` на `SetNX` блокирует повторную регистрацию того же username/email/phone.
@@ -135,7 +135,7 @@
 
 ---
 
-### [ ] P1-6. `ConvertError` маппит ошибки по `Code`, а не по HTTP-статусу
+### [x] P1-6. `ConvertError` маппит ошибки по `Code`, а не по HTTP-статусу
 **Где:** [`grpc/middleware/control_interceptor.go`](grpc/middleware/control_interceptor.go:93), [`domain/error.go`](domain/error.go:53)
 
 `ErrSessionNotFound` имеет `Code: "USER_NOT_FOUND"` и `StatusCode: 401`, но попадает в `codes.NotFound`. Смешаны регистры (`"not_found"` vs `"USER_NOT_FOUND"`). `WWWAns` в gRPC нигде не отдаётся.

@@ -7,6 +7,7 @@ import (
 	constants "user_service/grpc/const"
 	"uuid"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -97,27 +98,40 @@ func ConvertError(or *domain.OperationError) error {
 
 	var code codes.Code
 
-	switch or.Code {
-	case "TOKEN_EXPIRED", "TOKEN_INVALID", "AUTH_HEADER_MISSING",
-		"SESSION_COMPROMISED", "INVALID_GRANT", "INVALID_TOKEN",
-		"SESSION_CONTEXT_MISMATCH", "INVALID_CREDENTIALS":
+	switch or.StatusCode {
+	case 401:
 		code = codes.Unauthenticated
-
-	case "BAD_REQUEST", "INVALID_REQUEST", "VALIDATION_ERROR":
+	case 400:
 		code = codes.InvalidArgument
-
-	case "CONFLICT", "REGISTRATION_FAILED":
-		code = codes.AlreadyExists
-
-	case "not_found", "USER_NOT_FOUND":
+	case 404:
 		code = codes.NotFound
-
-	case "AUTH_SERVICE_ERROR":
+	case 409:
+		code = codes.AlreadyExists
+	case 415:
+		code = codes.InvalidArgument
+	case 500:
 		code = codes.Internal
-
 	default:
 		code = codes.Internal
 	}
 
-	return status.New(code, or.Message).Err()
+	st := status.New(code, or.Message)
+
+	info := &errdetails.ErrorInfo{
+		Reason: or.Code,
+		Domain: "user_service",
+		Metadata: map[string]string{
+			"error": or.Err,
+		},
+	}
+	if or.WWWAns != "" {
+		info.Metadata["www-authenticate"] = or.WWWAns
+	}
+
+	stWithDetails, err := st.WithDetails(info)
+	if err != nil {
+		return st.Err()
+	}
+
+	return stWithDetails.Err()
 }

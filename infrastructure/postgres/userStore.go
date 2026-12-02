@@ -247,8 +247,7 @@ func (us *UserStore) GetByOpt(ctx context.Context, userOpt *domain.UserOpt) (*do
 
 	psql := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
 	qr := psql.Select("id, username, pass, email, phone, created_at, is_deleted").
-		From("users").
-		Where("is_deleted = false")
+		From("users")
 
 	argIndex := 1
 
@@ -269,6 +268,9 @@ func (us *UserStore) GetByOpt(ctx context.Context, userOpt *domain.UserOpt) (*do
 
 	if userOpt.IsDeleted.Define && userOpt.IsDeleted.Valid {
 		qr = qr.Where(squirrel.Eq{"is_deleted": userOpt.IsDeleted.Value})
+		argIndex++
+	} else {
+		qr = qr.Where(squirrel.Eq{"is_deleted": false})
 		argIndex++
 	}
 
