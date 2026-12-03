@@ -126,7 +126,7 @@
 
 ---
 
-### [ ] P1-5. `postgres.UserStore.GetByOpt` содержит противоречивое условие
+### [x] P1-5. `postgres.UserStore.GetByOpt` содержит противоречивое условие
 **Где:** [`infrastructure/postgres/userStore.go`](infrastructure/postgres/userStore.go:242)
 
 Уже есть `Where("is_deleted = false")`, затем при `IsDeleted.Define && Valid` добавляется `is_deleted = <value>` — при `true` выборка всегда пустая. Переменная `argIndex` инкрементируется, но не используется (мёртвый код).
@@ -148,7 +148,7 @@
 
 ---
 
-### [ ] P1-7. HTTP-хендлер конфига паникует на числовых значениях
+### [x] P1-7. HTTP-хендлер конфига паникует на числовых значениях
 **Где:** [`config/handler.go`](config/handler.go:29)
 
 `json.Decode` в `map[string]any` даёт `float64`, а код делает `value.(int)` — паника. `value.(string)` тоже без проверки. Нет ответа клиенту, нет лимита тела.

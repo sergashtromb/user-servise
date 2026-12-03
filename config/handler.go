@@ -10,7 +10,7 @@ import (
 
 type ChangeSettingsHandler struct {
 	ctx context.Context
-	cm *ConfigManager
+	cm  *ConfigManager
 }
 
 // POST admin/config json body {"key":"data"}
@@ -26,14 +26,14 @@ func (csh *ChangeSettingsHandler) CheckChangeSettings(w http.ResponseWriter, r *
 	currCnf := csh.cm.Get()
 	cnf := *currCnf
 	// TODO add redis conf
-	for key, value := range set {	
+	for key, value := range set {
 		switch key {
 		case "log.level":
 			cnf.LogLevel = value.(string)
 		case "data_base_config.max_conn":
-			cnf.DataBaseConf.MaxConn = value.(int)
+			cnf.DataBaseConf.MaxConn = int(value.(float64))
 		case "data_base_config.min_conn":
-			cnf.DataBaseConf.MinConn = value.(int)
+			cnf.DataBaseConf.MinConn = int(value.(float64))
 		default:
 			slog.Warn("Error changing settings via HTTP: unknown key", "key", key)
 			http.Error(w, fmt.Sprintf("Error changing settings via HTTP: unknown key key=%v", key), http.StatusBadRequest)
