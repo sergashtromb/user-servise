@@ -704,7 +704,6 @@ func SessionFromMapString(data map[string]string) (*Session, error) {
 }
 
 func hashSumFromRefreshToken(token string) string {
-
 	hsh := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(hsh[:])
 }

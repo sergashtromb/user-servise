@@ -439,7 +439,12 @@ func (us *UserService) UpdateUserData(oc *dm.OperationContext, userOpt *dm.UserO
 	})
 
 	if postgres.ErrUserAlreadyExists.Is(err) {
-		errWitnFields := err.(*repoerrors.RepoError)
+
+		errWitnFields, ok := err.(*repoerrors.RepoError)
+		if !ok {
+			return &dm.ErrInternalServerError
+		}
+
 		if slices.Contains(errWitnFields.Fields, "email") {
 			return &dm.ErrConflictEmail
 		} else if slices.Contains(errWitnFields.Fields, "phone") {

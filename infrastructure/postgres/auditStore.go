@@ -17,29 +17,29 @@ var (
 )
 
 type AuditService struct {
-	queue 			chan *domain.AuditEvent
-	batch 			[]*domain.AuditEvent
-	maxSize 		int
-	db 				*DataBase
-	wgForProd 		sync.WaitGroup
-	wg 				sync.WaitGroup
-	rm 				sync.RWMutex
-	closed 			bool
-	timeToSend 		time.Duration
-	timeToFinish 	time.Duration
-	shutTrigger 	chan struct{}
+	queue        chan *domain.AuditEvent
+	batch        []*domain.AuditEvent
+	maxSize      int
+	db           *DataBase
+	wgForProd    sync.WaitGroup
+	wg           sync.WaitGroup
+	rm           sync.RWMutex
+	closed       bool
+	timeToSend   time.Duration
+	timeToFinish time.Duration
+	shutTrigger  chan struct{}
 }
 
 func NewAuditService(db *DataBase, ms int, tts time.Duration, ttf time.Duration) *AuditService {
 	return &AuditService{
-		queue: 			make(chan *domain.AuditEvent, ms*2),
-		batch: 			make([]*domain.AuditEvent, 0, ms*2),
-		maxSize: 		ms,
-		timeToSend: 	tts,
-		timeToFinish: 	ttf,
-		db: 			db,
-		shutTrigger: 	make(chan struct{}, 1),
-		closed: 		false,	
+		queue:        make(chan *domain.AuditEvent, ms*2),
+		batch:        make([]*domain.AuditEvent, 0, ms*2),
+		maxSize:      ms,
+		timeToSend:   tts,
+		timeToFinish: ttf,
+		db:           db,
+		shutTrigger:  make(chan struct{}, 1),
+		closed:       false,
 	}
 }
 
@@ -62,10 +62,10 @@ func (as *AuditService) Log(ctx context.Context, event *domain.AuditEvent) error
 	as.rm.RUnlock()
 
 	select {
-	case <- as.shutTrigger:
+	case <-as.shutTrigger:
 		as.wgForProd.Done()
 		return ErrAuditStopped
-	case <- ctx.Done():
+	case <-ctx.Done():
 		as.wgForProd.Done()
 		return ctx.Err()
 	case as.queue <- event:
@@ -97,10 +97,10 @@ func (as *AuditService) logWorker() {
 
 	for {
 		select {
-		case val, ok := <- as.queue:
+		case val, ok := <-as.queue:
 
 			if !ok {
-				as.flush()	
+				as.flush()
 				return
 			}
 
@@ -112,7 +112,7 @@ func (as *AuditService) logWorker() {
 				ticker.Reset(as.timeToSend)
 			}
 
-		case <- ticker.C:
+		case <-ticker.C:
 			as.flush()
 		}
 	}
@@ -139,24 +139,25 @@ func (as *AuditService) writeBatch(ctx context.Context, batch []*domain.AuditEve
 
 	pool := as.db.GetPool()
 
-	_, err := pool.CopyFrom(ctx, 
-		[]string{"audit"}, 
+	_, err := pool.CopyFrom(ctx,
+		[]string{"audit"},
 		[]string{"event_time", "type", "place", "entity_id",
-			"success", "error", "old_data", "new_data", "metadata"},
-			pgx.CopyFromSlice(len(batch), func(i int) ([]any, error) {
-				return []any {
-					batch[i].Timestamp,
-					batch[i].Type,
-					batch[i].Place,
-					batch[i].EntityId,
-					batch[i].Success,
-					batch[i].Error,
-					batch[i].OldData,
-					batch[i].NewData,
-					batch[i].Metadata,
-				}, nil
-			}))
-			
+			"success", "error", "old_data", "new_data", "metadata", "trace_id"},
+		pgx.CopyFromSlice(len(batch), func(i int) ([]any, error) {
+			return []any{
+				batch[i].Timestamp,
+				batch[i].Type,
+				batch[i].Place,
+				batch[i].EntityId,
+				batch[i].Success,
+				batch[i].Error,
+				batch[i].OldData,
+				batch[i].NewData,
+				batch[i].Metadata,
+				batch[i].TraceId,
+			}, nil
+		}))
+
 	if err != nil {
 		return err
 	}

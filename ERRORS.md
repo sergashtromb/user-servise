@@ -205,16 +205,18 @@ Lua пишет поля grace-ключа без `EXPIRE`, `lifetime_access` (ARG
 
 ---
 
-### [ ] P1-13. Refresh/access токены в Redis хранятся в открытом виде
+### [x] P1-13. Refresh/access токены в Redis хранятся в открытом виде
 **Где:** [`domain/models.go`](domain/models.go:57), [`CreateGracePeriodicAndUpdateVersion.lua`](infrastructure/reporedis/scripts/CreateGracePeriodicAndUpdateVersion.lua:63), [`infrastructure/reporedis/sessionStore.go`](infrastructure/reporedis/sessionStore.go:706)
 
 Комментарий `// hash from real tokens` не соответствует реальности: в Redis лежат сами токены. `hashSumFromRefreshToken` написан, но не используется.
 
 **Сделать:** либо обновить комментарии/модель, либо хранить хеши токенов и сверять их при refresh (при утечке Redis токены не должны быть сразу валидны).
 
+**Объяснение:** окно атаки минимально 30 секунд, я намерено не шифрую и не расшифровываю токены, да они хранятся в открытом виде и живут всего 30 секунд. Закрываю задачу.
+
 ---
 
-### [ ] P1-14. Нет проверки `TokenType` в JWT
+### [x] P1-14. Нет проверки `TokenType` в JWT
 **Где:** [`infrastructure/tokens/tokenutil.go`](infrastructure/tokens/tokenutil.go:170), [`infrastructure/tokens/tokenutil.go`](infrastructure/tokens/tokenutil.go:226)
 
 `ValidAccessToken`/`ValidRefreshToken` не проверяют `token_type`. Сейчас спасают разные секреты, но это хрупко.
@@ -223,7 +225,7 @@ Lua пишет поля grace-ключа без `EXPIRE`, `lifetime_access` (ARG
 
 ---
 
-### [ ] P1-15. Баг в `RepoError.Clone` — теряются `Fields`
+### [x] P1-15. Баг в `RepoError.Clone` — теряются `Fields`
 **Где:** [`pkg/repoerrors/error.go`](pkg/repoerrors/error.go:49)
 
 `make([]string, 0, len(...))` + `copy` в срез нулевой длины копирует 0 элементов.
@@ -232,7 +234,7 @@ Lua пишет поля grace-ключа без `EXPIRE`, `lifetime_access` (ARG
 
 ---
 
-### [ ] P1-16. Паника при type assertion в `UpdateUserData`
+### [x] P1-16. Паника при type assertion в `UpdateUserData`
 **Где:** [`service/userService.go`](service/userService.go:442)
 
 `err.(*repoerrors.RepoError)` без `ok`. При обёрнутой ошибке (`errors.Join`, `fmt.Errorf("%w")`) — panic.
@@ -274,7 +276,7 @@ Lua пишет поля grace-ключа без `EXPIRE`, `lifetime_access` (ARG
 
 ---
 
-### [ ] P2-3. `trace_id` в аудит не пишется
+### [x] P2-3. `trace_id` в аудит не пишется
 **Где:** [`infrastructure/postgres/auditStore.go`](infrastructure/postgres/auditStore.go:142), миграция [`20261014074517_add_trace_id_in_audit.sql`](cmd/migrate/migrations/20261014074517_add_trace_id_in_audit.sql:2)
 
 Колонка добавлена, но `CopyFrom` её не передаёт.
@@ -283,7 +285,7 @@ Lua пишет поля grace-ключа без `EXPIRE`, `lifetime_access` (ARG
 
 ---
 
-### [ ] P2-4. `AuditService.Init()`/`Shutdown()` не вызываются
+### [x] P2-4. `AuditService.Init()`/`Shutdown()` не вызываются
 **Где:** [`infrastructure/postgres/auditStore.go`](infrastructure/postgres/auditStore.go:46), [`Shutdown`](infrastructure/postgres/auditStore.go:77)
 
 Воркер батчинга не стартует, при завершении нет финального `flush`.
@@ -346,7 +348,7 @@ Lua пишет поля grace-ключа без `EXPIRE`, `lifetime_access` (ARG
 
 ---
 
-### [ ] P2-11. Нет смены порта gRPC
+### [x] P2-11. Нет смены порта gRPC
 **Где:** [`grpc/server/server.go`](grpc/server/server.go:34)
 
 `// TODO make switch port method`; `ServerManager` хранит один сервер.
@@ -364,12 +366,14 @@ Lua пишет поля grace-ключа без `EXPIRE`, `lifetime_access` (ARG
 
 ---
 
-### [ ] P2-13. Legacy HTTP-слой `initial/` не подключён и дублирует логику
+### [x] P2-13. Legacy HTTP-слой `initial/` не подключён и дублирует логику
 **Где:** [`initial/handler/auth.go`](initial/handler/auth.go:1), [`initial/middleware/auth.go`](initial/middleware/auth.go:1), [`initial/middleware/middleware.go`](initial/middleware/middleware.go:1)
 
 Код не используется `main`, но содержит собственные баги и дублирует gRPC-реализацию.
 
 **Сделать:** выбрать одно из двух — удалить каталог либо явно зафиксировать как архив (перенести в `legacy/`, исключить из сборки, обновить README).
+
+**Объяснение:** поддерживается оба варианта работы как http так и grpc
 
 ---
 

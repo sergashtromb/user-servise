@@ -209,6 +209,10 @@ func (tu *TokenUtil) ValidAccessToken(token string) (*AccessToken, error) {
 		return tokenData, ErrFutureDateToken
 	}
 
+	if tokenData.TokenType != AccessTokenType {
+		return nil, ErrInvalidToken
+	}
+
 	return tokenData, nil
 }
 
@@ -222,6 +226,10 @@ func (tu *TokenUtil) ValidRefreshToken(token string) (*RefreshToken, error) {
 	if tokenData.RegisteredClaims.IssuedAt != nil &&
 		tokenData.RegisteredClaims.IssuedAt.After(time.Now()) {
 		return tokenData, ErrFutureDateToken
+	}
+
+	if tokenData.TokenType != RefreshTokenType {
+		return nil, ErrInvalidToken
 	}
 
 	return tokenData, nil

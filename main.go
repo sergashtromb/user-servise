@@ -77,8 +77,8 @@ func main() {
 
 		grpcServer.Shutdown()
 
-		audit.Shutdown()
 		cacheRepo.Shutdown()
+		audit.Shutdown()
 		dataBase.Shutdown()
 
 		configServer.Shutdown(ctxTimeout)

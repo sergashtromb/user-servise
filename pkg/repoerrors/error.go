@@ -52,7 +52,7 @@ func (re *RepoError) Clone() *RepoError {
 
 	if re.Fields != nil {
 
-		newerr.Fields = make([]string, 0, len(re.Fields))
+		newerr.Fields = make([]string, len(re.Fields))
 		copy(newerr.Fields, re.Fields)
 	}
 

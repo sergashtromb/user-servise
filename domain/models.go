@@ -56,7 +56,7 @@ type Session struct {
 
 type GracePeriodic struct {
 	Version string
-	Access  string // hash from real tokens
+	Access  string // ttl 30 sek
 	Refresh string
 }
 
