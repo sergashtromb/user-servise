@@ -1,0 +1,6 @@
+*.md
+test/
+.vscode/
+.gigacode_vsc/
+.prettierignor
+.env

@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -30,6 +31,8 @@ import (
 
 func newConfigAndTokenUtil(t *testing.T) (*config.ConfigManager, *tokens.TokenUtil) {
 	t.Helper()
+	os.Setenv("TK_ACCESS", "wbOVF8dqPOhC/02nRYGSWihYzibOT6FkJDLXxha9Yow=")
+	os.Setenv("TK_REFRESH", "4/GD3351RJHG2tbflXm+ndyLSjDbkb4Fajbz75Tr0Rg=")
 	cm := config.NewConfigManager()
 	cm.Init(context.TODO(), "")
 	return cm, tokens.NewTokenUtil(cm)
@@ -44,8 +47,9 @@ func newHandlerForTest(t *testing.T, cm *config.ConfigManager, tu *tokens.TokenU
 	userStore := domain.NewUserStoreMock(t)
 	userCache := domain.NewUserCacheStoreMock(t)
 	sessionStore := domain.NewSessionStoreMock(t)
-	svc := service.NewUserService(userCache, userStore, sessionStore, domain.GetMockAuditService(), tu, cm)
-	return userStore, userCache, sessionStore, grpchandler.NewAuthHandler(svc, cm)
+	audit := domain.GetMockAuditService()
+	svc := service.NewUserService(userCache, userStore, sessionStore, audit, tu, cm)
+	return userStore, userCache, sessionStore, grpchandler.NewAuthHandler(svc, cm, audit)
 }
 
 func baseOC() *domain.OperationContext {

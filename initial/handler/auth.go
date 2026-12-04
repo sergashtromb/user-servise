@@ -233,6 +233,9 @@ func (ah *AuthHandler) GetUserData(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add(HeadCacheControle, "no-store")
 	w.Header().Add(HeadPragma, "no-cache")
 
+	event := domain.NewSuccessEvent(domain.EventGetUserSuccess, domain.EventPlaceHandler, oc.Hexid, oc.TraceId)
+	ah.audit.Log(oc.Ctx, event)
+
 	w.WriteHeader(http.StatusOK)
 	w.Write(jsonData)
 }
@@ -272,6 +275,9 @@ func (ah *AuthHandler) UpdateUserData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	event := domain.NewSuccessEvent(domain.EventUpdateUserSuccess, domain.EventPlaceHandler, oc.Hexid, oc.TraceId)
+	ah.audit.Log(oc.Ctx, event)
+
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -292,6 +298,9 @@ func (ah *AuthHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	event := domain.NewSuccessEvent(domain.EventDeletedUserSuccess, domain.EventPlaceHandler, oc.Hexid, oc.TraceId)
+	ah.audit.Log(oc.Ctx, event)
+
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -310,6 +319,9 @@ func (ah *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 		middleware.SendError(w, oc, errBody, ah.audit, domain.EventLogoutFailed)
 		return
 	}
+
+	event := domain.NewSuccessEvent(domain.EventLogoutSuccess, domain.EventPlaceHandler, oc.Hexid, oc.TraceId)
+	ah.audit.Log(oc.Ctx, event)
 
 	if onceLogout {
 		w.WriteHeader(http.StatusOK)
@@ -331,7 +343,11 @@ func (ah *AuthHandler) LogoutAll(w http.ResponseWriter, r *http.Request) {
 	errBody := ah.us.LogoutAll(oc)
 	if errBody != nil {
 		middleware.SendError(w, oc, errBody, ah.audit, domain.EventLogoutAllFailed)
+		return
 	}
+
+	event := domain.NewSuccessEvent(domain.EventLogoutAllSuccess, domain.EventPlaceHandler, oc.Hexid, oc.TraceId)
+	ah.audit.Log(oc.Ctx, event)
 
 	w.WriteHeader(http.StatusOK)
 }

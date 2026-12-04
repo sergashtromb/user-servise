@@ -42,8 +42,8 @@ func NewServer(ss domain.SessionStore, audit domain.AuditService, tt *tokens.Tok
 	}
 }
 
-func (s *Server) Register(us *service.UserService, cm *config.ConfigManager) {
-	handler := grpc_handler.NewAuthHandler(us, cm)
+func (s *Server) Register(us *service.UserService, cm *config.ConfigManager, audit domain.AuditService) {
+	handler := grpc_handler.NewAuthHandler(us, cm, audit)
 	authpb.RegisterUserServiceServer(s.serv, handler)
 }
 

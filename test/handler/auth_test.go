@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -56,11 +57,22 @@ type ResponseResult struct {
 	Body    []byte      `json:"body"` // Изменили тип на []byte
 }
 
+func init() {
+	os.Setenv("TK_ACCESS", "wbOVF8dqPOhC/02nRYGSWihYzibOT6FkJDLXxha9Yow=")
+	os.Setenv("TK_REFRESH", "4/GD3351RJHG2tbflXm+ndyLSjDbkb4Fajbz75Tr0Rg=")
+}
+
+func newConfig(t *testing.T) *config.ConfigManager {
+	t.Helper()
+	cm := config.NewConfigManager()
+	cm.Init(context.TODO(), "")
+	return cm
+}
+
 func TestUpdateRefreshToken(t *testing.T) {
 
 	sessionStore := domain.NewSessionStoreMock(t)
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	userId1 := uuid.NewV7()
 	familyId1 := uuid.NewV7()
@@ -535,8 +547,7 @@ func TestUpdateRefreshToken(t *testing.T) {
 //		body_too_large                  - тело > 64KiB → 400
 func TestRegistrationUser(t *testing.T) {
 	util.LoadEnvFile()
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	userStoreBD := domain.NewUserStoreMock(t)
 	userCacheStore := domain.NewUserCacheStoreMock(t)
@@ -1197,8 +1208,7 @@ func TestRegistrationUser(t *testing.T) {
 //		wrong_content_type       - Content-Type не application/json → 415
 func TestSignIn(t *testing.T) {
 	util.LoadEnvFile()
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	userStoreBD := domain.NewUserStoreMock(t)
 	userCacheStore := domain.NewUserCacheStoreMock(t)
@@ -1700,8 +1710,7 @@ func TestAuthentication(t *testing.T) {
 
 	util.LoadEnvFile()
 
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	userStoreBD := domain.NewUserStoreMock(t)
 	userCacheStore := domain.NewUserCacheStoreMock(t)
@@ -2262,8 +2271,7 @@ func TestAuthentication(t *testing.T) {
 func TestGetUserData(t *testing.T) {
 	util.LoadEnvFile()
 
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	userStoreBD := domain.NewUserStoreMock(t)
 	userCacheStore := domain.NewUserCacheStoreMock(t)
@@ -2895,8 +2903,7 @@ func TestGetUserData(t *testing.T) {
 func TestUpdateUserData(t *testing.T) {
 	util.LoadEnvFile()
 
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	userStoreBD := domain.NewUserStoreMock(t)
 	userCacheStore := domain.NewUserCacheStoreMock(t)
@@ -3655,8 +3662,7 @@ func TestUpdateUserData(t *testing.T) {
 func TestDeleteUser(t *testing.T) {
 	util.LoadEnvFile()
 
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	userStoreBD := domain.NewUserStoreMock(t)
 	userCacheStore := domain.NewUserCacheStoreMock(t)
@@ -4000,8 +4006,7 @@ func TestDeleteUser(t *testing.T) {
 //	redis_error               - DeleteByRefresh вернул ошибку Redis, возвращает 500
 func TestLogout(t *testing.T) {
 	util.LoadEnvFile()
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	sessionStore := domain.NewSessionStoreMock(t)
 	tu := tokens.NewTokenUtil(cm)
@@ -4228,8 +4233,7 @@ func TestLogout(t *testing.T) {
 //	redis_error               - DeleteAll вернул ошибку Redis, возвращает 500
 func TestLogoutAll(t *testing.T) {
 	util.LoadEnvFile()
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfig(t)
 
 	sessionStore := domain.NewSessionStoreMock(t)
 	tu := tokens.NewTokenUtil(cm)

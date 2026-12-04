@@ -14,14 +14,16 @@ import (
 
 type AuthHandler struct {
 	authpb.UnimplementedUserServiceServer
-	us *service.UserService
-	cm *config.ConfigManager
+	us    *service.UserService
+	cm    *config.ConfigManager
+	audit domain.AuditService
 }
 
-func NewAuthHandler(us *service.UserService, cm *config.ConfigManager) *AuthHandler {
+func NewAuthHandler(us *service.UserService, cm *config.ConfigManager, audit domain.AuditService) *AuthHandler {
 	return &AuthHandler{
-		us: us,
-		cm: cm,
+		us:    us,
+		cm:    cm,
+		audit: audit,
 	}
 }
 
@@ -38,8 +40,11 @@ func (ah *AuthHandler) UpdateRefreshToken(ctx context.Context, req *authpb.Refre
 
 	tokens, err := ah.us.UpdateRefreshToken(oc, req.RefreshToken)
 	if err != nil {
+		ah.logFailedEvent(oc.Ctx, domain.EventUpdateVersionTokenFailed, err.Err, oc.Hexid, oc.TraceId)
 		return nil, grpc_middlware.ConvertError(err)
 	}
+
+	ah.logSuccessEvent(oc, domain.EventUpdateVersionTokenSuccess)
 
 	return &authpb.AuthResponse{
 		AccessToken:  tokens.AccessToken,
@@ -66,8 +71,11 @@ func (ah *AuthHandler) Registration(ctx context.Context, req *authpb.Registratio
 
 	tokens, err := ah.us.RegistrationUser(oc)
 	if err != nil {
+		ah.logFailedEvent(oc.Ctx, domain.EventRegistrationFailed, err.Err, oc.Hexid, oc.TraceId)
 		return nil, grpc_middlware.ConvertError(err)
 	}
+
+	ah.logSuccessEvent(oc, domain.EventRegistrationSucces)
 
 	return &authpb.AuthResponse{
 		AccessToken:  tokens.AccessToken,
@@ -93,8 +101,11 @@ func (ah *AuthHandler) SingIn(ctx context.Context, req *authpb.SingInRequest) (*
 
 	tokens, err := ah.us.SingIn(oc)
 	if err != nil {
+		ah.logFailedEvent(oc.Ctx, domain.EventLoginFailed, err.Err, oc.Hexid, oc.TraceId)
 		return nil, grpc_middlware.ConvertError(err)
 	}
+
+	ah.logSuccessEvent(oc, domain.EventLoginSucces)
 
 	return &authpb.AuthResponse{
 		AccessToken:  tokens.AccessToken,
@@ -117,8 +128,11 @@ func (ah *AuthHandler) GetUserData(ctx context.Context, req *emptypb.Empty) (*au
 
 	user, err := ah.us.GetUserData(oc)
 	if err != nil {
+		ah.logFailedEvent(oc.Ctx, domain.EventGetUserFailed, err.Err, oc.Hexid, oc.TraceId)
 		return nil, grpc_middlware.ConvertError(err)
 	}
+
+	ah.logSuccessEvent(oc, domain.EventGetUserSuccess)
 
 	return &authpb.UserDataResponse{
 		Username:  &user.Username,
@@ -141,8 +155,11 @@ func (ah *AuthHandler) UpdateUserData(ctx context.Context, req *authpb.UpdateUse
 	}
 
 	if err := ah.us.UpdateUserData(oc, userOpt); err != nil {
+		ah.logFailedEvent(oc.Ctx, domain.EventUpdateUserFailed, err.Err, oc.Hexid, oc.TraceId)
 		return nil, grpc_middlware.ConvertError(err)
 	}
+
+	ah.logSuccessEvent(oc, domain.EventUpdateUserSuccess)
 
 	return &emptypb.Empty{}, nil
 }
@@ -155,8 +172,11 @@ func (ah *AuthHandler) DeleteUser(ctx context.Context, req *emptypb.Empty) (*emp
 	}
 
 	if err := ah.us.DeleteUser(oc); err != nil {
+		ah.logFailedEvent(oc.Ctx, domain.EventDeletedUserFailed, err.Err, oc.Hexid, oc.TraceId)
 		return nil, grpc_middlware.ConvertError(err)
 	}
+
+	ah.logSuccessEvent(oc, domain.EventDeletedUserSuccess)
 
 	return &emptypb.Empty{}, nil
 }
@@ -169,8 +189,11 @@ func (ah *AuthHandler) Logout(ctx context.Context, req *emptypb.Empty) (*emptypb
 	}
 
 	if _, err := ah.us.Logout(oc); err != nil {
+		ah.logFailedEvent(oc.Ctx, domain.EventLogoutFailed, err.Err, oc.Hexid, oc.TraceId)
 		return nil, grpc_middlware.ConvertError(err)
 	}
+
+	ah.logSuccessEvent(oc, domain.EventLogoutSuccess)
 
 	return &emptypb.Empty{}, nil
 }
@@ -183,8 +206,11 @@ func (ah *AuthHandler) LogoutAll(ctx context.Context, req *emptypb.Empty) (*empt
 	}
 
 	if err := ah.us.LogoutAll(oc); err != nil {
+		ah.logFailedEvent(oc.Ctx, domain.EventLogoutAllFailed, err.Err, oc.Hexid, oc.TraceId)
 		return nil, grpc_middlware.ConvertError(err)
 	}
+
+	ah.logSuccessEvent(oc, domain.EventLogoutAllSuccess)
 
 	return &emptypb.Empty{}, nil
 }
@@ -223,4 +249,15 @@ func newUserOptFromProto(req *authpb.UpdateUserDataRequest) *domain.UserOpt {
 	userOpt.Phone = newStringField(req.Phone)
 
 	return userOpt
+}
+
+func (ah *AuthHandler) logSuccessEvent(oc *domain.OperationContext, eventType domain.EventType) {
+	event := domain.NewSuccessEvent(eventType, domain.EventPlaceHandler, oc.Hexid, oc.TraceId)
+	ah.audit.Log(oc.Ctx, event)
+}
+
+func (ah *AuthHandler) logFailedEvent(ctx context.Context, eventType domain.EventType, errMsg, entId, traceId string) {
+	event := domain.NewFailedEvent(eventType, domain.EventPlaceHandler,
+		&errMsg, entId, traceId)
+	ah.audit.Log(ctx, event)
 }

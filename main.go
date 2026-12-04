@@ -75,7 +75,7 @@ func main() {
 	userService := service.NewUserService(userCacheStore, userStore, sessionStore, audit, tokenUtil, configManager)
 
 	grpcServer := grpc_server.NewServer(sessionStore, audit, tokenUtil)
-	grpcServer.Register(userService, configManager)
+	grpcServer.Register(userService, configManager, audit)
 
 	err = grpcServer.Start(configManager.Get().GRPCConf.Port)
 	if err != nil {

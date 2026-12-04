@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -17,6 +18,18 @@ import (
 
 	"github.com/redis/go-redis/v9"
 )
+
+func init() {
+	os.Setenv("TK_ACCESS", "wbOVF8dqPOhC/02nRYGSWihYzibOT6FkJDLXxha9Yow=")
+	os.Setenv("TK_REFRESH", "4/GD3351RJHG2tbflXm+ndyLSjDbkb4Fajbz75Tr0Rg=")
+}
+
+func newConfigIntegration() *config.ConfigManager {
+
+	cm := config.NewConfigManager()
+	cm.Init(context.TODO(), "")
+	return cm
+}
 
 // SPEC
 // 	Спецификация для тестов SessionStore
@@ -40,9 +53,6 @@ import (
 //
 
 func TestRegistrationSessionInRedis(t *testing.T) {
-
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
 
 	sessionStore, err := loadAndGetSessionStore()
 	if err != nil {
@@ -434,8 +444,6 @@ func TestRegistrationSessionInRedis(t *testing.T) {
 //
 
 func TestGetSessionByFamilyId(t *testing.T) {
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
 
 	sessionStore, err := loadAndGetSessionStore()
 	if err != nil {
@@ -636,8 +644,6 @@ func TestGetSessionByFamilyId(t *testing.T) {
 //
 
 func TestGetAllSession(t *testing.T) {
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
 
 	sessionStore, err := loadAndGetSessionStore()
 	if err != nil {
@@ -904,8 +910,6 @@ func TestGetAllSession(t *testing.T) {
 //
 
 func TestDeleteAll(t *testing.T) {
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
 
 	sessionStore, err := loadAndGetSessionStore()
 	if err != nil {
@@ -1163,8 +1167,6 @@ func TestDeleteAll(t *testing.T) {
 //
 
 func TestDeleteByRefresh(t *testing.T) {
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
 
 	sessionStore, err := loadAndGetSessionStore()
 	if err != nil {
@@ -1427,9 +1429,6 @@ func TestDeleteByRefresh(t *testing.T) {
 //
 
 func TestCreateGracePeriodic(t *testing.T) {
-
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
 
 	sessionStore, err := loadAndGetSessionStore()
 	if err != nil {
@@ -1857,9 +1856,6 @@ func TestCreateGracePeriodic(t *testing.T) {
 
 func TestGetFromGracePeriodic(t *testing.T) {
 
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
-
 	sessionStore, err := loadAndGetSessionStore()
 	if err != nil {
 		t.Fatalf("fail load session store, err:%v", err)
@@ -2161,8 +2157,6 @@ func TestGetFromGracePeriodic(t *testing.T) {
 //					invalid_args - попытка сделать update с invalid args
 
 func TestUpdateIpAdress(t *testing.T) {
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
 
 	sessionStore, err := loadAndGetSessionStore()
 	if err != nil {
@@ -2313,8 +2307,7 @@ func loadRedisClient() (*redis.Client, error) {
 
 	util.LoadEnvFile()
 
-	cm := config.NewConfigManager()
-	cm.Init(context.TODO(), "")
+	cm := newConfigIntegration()
 
 	redisConfig := cm.Get().RedisConf
 
