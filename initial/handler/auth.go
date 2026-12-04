@@ -10,9 +10,6 @@ import (
 	"user_service/infrastructure/tokens"
 	"user_service/initial/middleware"
 	"user_service/service"
-
-	"golang.org/x/crypto/bcrypt"
-	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -44,33 +41,17 @@ type ValidData struct {
 type AuthHandler struct {
 	cm       *config.ConfigManager
 	audit    domain.AuditService
-	ss       domain.SessionStore
 	tu       *tokens.TokenUtil
-	sgr      singleflight.Group
-	usBd     domain.UserStore
-	usCh     domain.UserCacheStore
 	us       *service.UserService
 	fakePass []byte
 }
 
-func NewAuthHandler(cm *config.ConfigManager, audit domain.AuditService, ss domain.SessionStore, tu *tokens.TokenUtil,
-	usBd domain.UserStore, usCh domain.UserCacheStore, us *service.UserService) *AuthHandler {
-	// все условия соблюдены, единственная причина почему отвалился это не сработал rand с системными вызовами
-	//	тогда в целом вся система не сможет работать корректно и коректно выдавать хеши пароль, ставим панику
-	fakePass, err := bcrypt.GenerateFromPassword([]byte("fake_password"), 10)
-	if err != nil {
-		panic("failed generate fake password hash, system cannot work!!!")
-	}
-
+func NewAuthHandler(cm *config.ConfigManager, audit domain.AuditService, tu *tokens.TokenUtil, us *service.UserService) *AuthHandler {
 	return &AuthHandler{
-		cm:       cm,
-		audit:    audit,
-		ss:       ss,
-		tu:       tu,
-		usBd:     usBd,
-		usCh:     usCh,
-		fakePass: fakePass,
-		us:       us,
+		cm:    cm,
+		audit: audit,
+		tu:    tu,
+		us:    us,
 	}
 }
 

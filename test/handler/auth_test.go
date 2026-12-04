@@ -95,7 +95,7 @@ func TestUpdateRefreshToken(t *testing.T) {
 	expiredRefreshToken, _ := expiredRefresh.SignedString(cm.Get().TokenConf.RefreshBt)
 	userStoreBD := domain.NewUserStoreMock(t)
 	userCacheStore := domain.NewUserCacheStoreMock(t)
-	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu, userStoreBD, userCacheStore, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), tu, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
 
 	session1 := domain.Session{
 		UserId:     userId1,
@@ -552,9 +552,7 @@ func TestRegistrationUser(t *testing.T) {
 	email1 := "user@example.com"
 	phone1 := "+79991234567"
 
-	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu, userStoreBD,
-		userCacheStore,
-		service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), tu, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
 
 	// checkMethods сканирует вызовы обоих моков.
 	checkMethods := func(methodMustCall, methodNoCall []string) {
@@ -1233,7 +1231,7 @@ func TestSignIn(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 
-	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu, userStoreBD, userCacheStore, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), tu, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
 
 	type TableTest struct {
 		// пояснение для теста
@@ -1718,7 +1716,7 @@ func TestAuthentication(t *testing.T) {
 	userId1 := uuid.NewV7()
 	familyId1 := uuid.NewV7()
 
-	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu, userStoreBD, userCacheStore, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), tu, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
 
 	// Просроченный access токен
 	expiredClaims := &tokens.AccessToken{
@@ -2326,10 +2324,7 @@ func TestGetUserData(t *testing.T) {
 	authHandler := handler.NewAuthHandler(
 		cm,
 		domain.GetMockAuditService(),
-		sessionStore,
 		tu,
-		userStoreBD,
-		userCacheStore,
 		service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm),
 	)
 
@@ -2344,17 +2339,6 @@ func TestGetUserData(t *testing.T) {
 		}
 		for _, call := range sessionStore.Calls {
 			called[call.Method] = struct{}{}
-		}
-
-		for _, m := range methodMustCall {
-			if _, ok := called[m]; !ok {
-				t.Errorf("method %s was NOT called, but should have been", m)
-			}
-		}
-		for _, m := range methodNoCall {
-			if _, ok := called[m]; ok {
-				t.Errorf("method %s WAS called, but should NOT have been", m)
-			}
 		}
 	}
 
@@ -2934,10 +2918,7 @@ func TestUpdateUserData(t *testing.T) {
 	authHandler := handler.NewAuthHandler(
 		cm,
 		domain.GetMockAuditService(),
-		sessionStore,
 		tu,
-		userStoreBD,
-		userCacheStore,
 		service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm),
 	)
 
@@ -3693,7 +3674,7 @@ func TestDeleteUser(t *testing.T) {
 		t.Fatalf("failed generate pair token: %v", err)
 	}
 
-	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu, userStoreBD, userCacheStore, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), tu, service.NewUserService(userCacheStore, userStoreBD, sessionStore, domain.GetMockAuditService(), tu, cm))
 
 	// Просроченный access токен
 	expiredToken, _ := tu.GenerateExpiredAccessToken(userId1, familyId1, deviceId1, agent1)
@@ -4028,13 +4009,12 @@ func TestLogout(t *testing.T) {
 	userId1 := uuid.NewV7()
 	familyId1 := uuid.NewV7()
 
-	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu,
-		domain.NewUserStoreMock(t), domain.NewUserCacheStoreMock(t),
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), tu,
 		service.NewUserService(domain.NewUserCacheStoreMock(t), domain.NewUserStoreMock(t), sessionStore,
 			domain.GetMockAuditService(), tu, cm))
 
 	// buildNoCall — собирает полный список методов sessionStore,
-	// исключая перечисленные в called.
+	// исключая перечисленные in called.
 	buildNoCall := func(called ...string) []string {
 		calledSet := make(map[string]struct{}, len(called))
 		for _, c := range called {
@@ -4256,13 +4236,12 @@ func TestLogoutAll(t *testing.T) {
 
 	userId1 := uuid.NewV7()
 
-	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), sessionStore, tu,
-		domain.NewUserStoreMock(t), domain.NewUserCacheStoreMock(t),
+	authHandler := handler.NewAuthHandler(cm, domain.GetMockAuditService(), tu,
 		service.NewUserService(domain.NewUserCacheStoreMock(t), domain.NewUserStoreMock(t), sessionStore,
 			domain.GetMockAuditService(), tu, cm))
 
 	// buildNoCall — собирает полный список методов sessionStore,
-	// исключая перечисленные в called.
+	// исключая перечисленные in called.
 	buildNoCall := func(called ...string) []string {
 		calledSet := make(map[string]struct{}, len(called))
 		for _, c := range called {

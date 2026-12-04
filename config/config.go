@@ -27,6 +27,7 @@ type ConfigManager struct {
 
 type Config struct {
 	Port         int            `yaml:"port" env:"PORT" koanf:"port" hot:"false"`
+	SettingsPort int            `yaml:"setport" env:"SET_PORT" koanf:"set.port" hot:"false"`
 	LogLevel     string         `yaml:"log_level" env:"LOG_LEVEL" koanf:"log.level" hot:"true"`
 	DataBaseConf DataBaseConfig `yaml:"data_base_config" envPrefix:"DB_"`
 	RedisConf    RedisConfig    `yaml:"redis_config" envPrefix:"RD_"`
@@ -115,6 +116,14 @@ func (cm *ConfigManager) Init(ctx context.Context, configFile string) {
 		slog.Error("Error parse env", "err", err)
 	}
 
+	if cnf.TokenConf.Access == "" || cnf.TokenConf.Refresh == "" {
+		log.Fatalf("Token secrets must not be empty: access=%q, refresh=%q", cnf.TokenConf.Access, cnf.TokenConf.Refresh)
+	}
+
+	if cnf.TokenConf.Access == cnf.TokenConf.Refresh {
+		log.Fatalf("Access and refresh token secrets must not be identical")
+	}
+
 	accessBt, err := base64.StdEncoding.DecodeString(cnf.TokenConf.Access)
 	if err != nil {
 		slog.Error("Failed parse access secret key", "err", err)
@@ -141,14 +150,35 @@ func (cm *ConfigManager) Get() *Config {
 func (cm *ConfigManager) Update(ctx context.Context, newCnf *Config) {
 
 	oldCnf := cm.cnf.Swap(newCnf)
-	// TODO add redis conf
+
 	if oldCnf.LogLevel != newCnf.LogLevel {
 		cm.notify("log.level", ctx, newCnf.LogLevel)
 	}
 
 	if oldCnf.DataBaseConf.MaxConn != newCnf.DataBaseConf.MaxConn ||
-		oldCnf.DataBaseConf.MinConn != newCnf.DataBaseConf.MinConn {
+		oldCnf.DataBaseConf.MinConn != newCnf.DataBaseConf.MinConn ||
+		oldCnf.DataBaseConf.Host != newCnf.DataBaseConf.Host ||
+		oldCnf.DataBaseConf.Port != newCnf.DataBaseConf.Port ||
+		oldCnf.DataBaseConf.User != newCnf.DataBaseConf.User ||
+		oldCnf.DataBaseConf.Password != newCnf.DataBaseConf.Password ||
+		oldCnf.DataBaseConf.DataBase != newCnf.DataBaseConf.DataBase {
 		cm.notify("data_base_config", ctx, newCnf.DataBaseConf)
+	}
+
+	if oldCnf.RedisConf.Port != newCnf.RedisConf.Port ||
+		oldCnf.RedisConf.Host != newCnf.RedisConf.Host ||
+		oldCnf.RedisConf.Password != newCnf.RedisConf.Password ||
+		oldCnf.RedisConf.DbNum != newCnf.RedisConf.DbNum ||
+		oldCnf.RedisConf.PoolSize != newCnf.RedisConf.PoolSize ||
+		oldCnf.RedisConf.MinIdleConn != newCnf.RedisConf.MinIdleConn ||
+		oldCnf.RedisConf.MaxIdleConn != newCnf.RedisConf.MaxIdleConn ||
+		oldCnf.RedisConf.ConnMaxIdleTime != newCnf.RedisConf.ConnMaxIdleTime ||
+		oldCnf.RedisConf.ConnMaxLifetime != newCnf.RedisConf.ConnMaxLifetime ||
+		oldCnf.RedisConf.DialTimeout != newCnf.RedisConf.DialTimeout ||
+		oldCnf.RedisConf.ReadTimeout != newCnf.RedisConf.ReadTimeout ||
+		oldCnf.RedisConf.WriteTimeout != newCnf.RedisConf.WriteTimeout ||
+		oldCnf.RedisConf.PoolTimeout != newCnf.RedisConf.PoolTimeout {
+		cm.notify("redis_config", ctx, newCnf.RedisConf)
 	}
 }
 
@@ -186,7 +216,14 @@ func (cm *ConfigManager) mergeChangesFromFile(ctx context.Context) {
 	cnf.LogLevel = cm.kn.String("log.level")
 	cnf.DataBaseConf.MaxConn = cm.kn.Int("data_base_config.max_conn")
 	cnf.DataBaseConf.MinConn = cm.kn.Int("data_base_config.min_conn")
-	// TODO add redis conf
+	cnf.RedisConf.MinIdleConn = cm.kn.Int("redis_config.min_idle_conn")
+	cnf.RedisConf.MaxIdleConn = cm.kn.Int("redis_config.max_idle_conn")
+	cnf.RedisConf.ConnMaxIdleTime = cm.kn.Int("redis_config.conn_max_idle_time")
+	cnf.RedisConf.ConnMaxLifetime = cm.kn.Int("redis_config.conn_max_lifetime")
+	cnf.RedisConf.DialTimeout = cm.kn.Int("redis_config.dial_timeout")
+	cnf.RedisConf.ReadTimeout = cm.kn.Int("redis_config.read_timeout")
+	cnf.RedisConf.WriteTimeout = cm.kn.Int("redis_config.write_timeout")
+	cnf.RedisConf.PoolTimeout = cm.kn.Int("redis_config.pool_timeout")
 	cm.Update(ctx, &cnf)
 }
 
@@ -198,8 +235,9 @@ func (dbc *DataBaseConfig) ToString() string {
 
 func setDefault() *Config {
 	return &Config{
-		Port:     8080,
-		LogLevel: "info",
+		Port:         8080,
+		SettingsPort: 6060,
+		LogLevel:     "info",
 		DataBaseConf: DataBaseConfig{
 			User:     "",
 			Password: "",

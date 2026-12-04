@@ -35,8 +35,6 @@ func NewConfigServer(ctx context.Context, port int, cm *ConfigManager) *ConfigSe
 
 func (cs *ConfigServer) Start(ctx context.Context, configFile string) {
 
-	cs.cm.Init(ctx, configFile)
-
 	go func() {
 		slog.Info("Start config server...")
 		if err := cs.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
