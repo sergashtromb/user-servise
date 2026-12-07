@@ -8,16 +8,16 @@ import (
 type EventType string
 
 const (
-	EventCreatedUser EventType = "user_created"
-	EventDeletedUser      EventType = "user_deleted"
+	EventCreatedUser        EventType = "user_created"
+	EventDeletedUser        EventType = "user_deleted"
 	EventDeletedUserSuccess EventType = "user_deleted_success"
 	EventDeletedUserFailed  EventType = "user_deleted_failed"
-	EventUpdateUser       EventType = "user_update"
-	EventUpdateUserSuccess EventType = "user_update_success"
+	EventUpdateUser         EventType = "user_update"
+	EventUpdateUserSuccess  EventType = "user_update_success"
 	EventUpdateUserFailed   EventType = "user_update_failed"
-	EventGetUser          EventType = "user_getted"
-	EventGetUserSuccess   EventType = "user_getted_success"
-	EventGetUserFailed    EventType = "user_getted_failed"
+	EventGetUser            EventType = "user_getted"
+	EventGetUserSuccess     EventType = "user_getted_success"
+	EventGetUserFailed      EventType = "user_getted_failed"
 
 	EventSendUserIntoCacheFailed  EventType = "user_send_into_cache_failed"
 	EventSendUserIntoCacheSuccess EventType = "user_send_into_cache_success"
@@ -46,6 +46,8 @@ const (
 	EventLogoutSuccess       EventType = "logout_success"
 	EventLogoutAllFailed     EventType = "logout_all_failed"
 	EventLogoutAllSuccess    EventType = "logout_all_success"
+
+	EventTakeImpotentFields EventType = "take_impotent_fields"
 
 	EventInboxRequestStart EventType = "inbox_request_start"
 	EventInboxRequestEnd   EventType = "inbox_request_end"

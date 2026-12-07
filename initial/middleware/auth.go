@@ -271,6 +271,16 @@ func (am *AuthMiddleware) GetImpotantParams(next http.Handler) http.Handler {
 		agent := r.Header.Get(HeadUserAgent)
 
 		if ip == "" || deviceId == "" || agent == "" {
+			strerr := "impotant fields is empty ip, device id, agent"
+			event := domain.NewFailedEvent(domain.EventTakeImpotentFields, domain.EventPlaceAuthMiddleware,
+				&strerr, "", oc.TraceId)
+			event.Metadata = map[string]any{
+				"ip":        ip,
+				"device-id": deviceId,
+				"agent":     agent,
+			}
+			am.audit.Log(ctx, event)
+
 			SendError(w, &oc, &domain.ErrBadRequest, am.audit, domain.EventAutheticationFailed)
 			return
 		}
