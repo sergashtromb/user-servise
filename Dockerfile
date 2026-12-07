@@ -1,6 +1,6 @@
 FROM golang:1.27-alpine AS builder
 
-RUN apk add --no-cache git=2.43.7-r0
+RUN apk add --no-cache git
 
 WORKDIR /src
 
@@ -15,7 +15,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/user-service . \
 
 FROM alpine:3.19
 
-RUN apk add --no-cache ca-certificates=20261020-r0 && adduser -D -u 1000 appuser
+RUN apk add --no-cache ca-certificates && adduser -D -u 1000 appuser
 
 WORKDIR /app
 
