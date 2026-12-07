@@ -1,4 +1,4 @@
-service:
+services:
   user-service:
     build: .
     ports: 
@@ -28,32 +28,34 @@ service:
     depends_on:
       db:
         condition: service_healthy
+    restart: no
+    
   db:
     image: postgres:18-alpine
-  environment:
-    POSTGRES_USER: user
-    POSTGRES_DB: user-service
-    POSTGRES_PASSWORD: ${DB_PASS}
-  ports:
-    - "5432:5432"
-  volumes:
-    - pgdata: /var/lib/postgresql
-  healthcheck:
-    test: ["CMD-SHELL", "pg_isready -U user -d user-service"]
-    interval: 5s
-    timeout: 3s
-    retries: 5
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_DB: user-service
+      POSTGRES_PASSWORD: ${DB_PASS}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d user-service"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   redis:
-    image: redis-7:alpine
+    image: redis:7-alpine
     command: ["redis-server", "--requirepass", "${RD_PASS}", "--appendonly", "yes"]
     ports: 
       - "6379:6379"
     volumes:
-      - redisdata: /data
+      - redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "${RD_PASS}", "ping"]
-      interval: 5s,
+      interval: 5s
       timeout: 3s
       retries: 5
 
