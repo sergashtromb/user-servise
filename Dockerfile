@@ -11,7 +11,9 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . . 
 
-RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/user-service . \
+RUN --mount=type=cache,target=/go/pkg/mod \
+  --mount=type=cache,target=/root/.cache/go-build \
+  CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/user-service . \
   && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/migrate ./cmd/migrate 
 
 FROM alpine:3.19
@@ -39,8 +41,6 @@ ENV PORT=8080 \
     RD_HOST=1.1.1.1 \
     RD_PASS=123 \
     RD_DB_NUM=0 \
-    TK_ACCESS='wbOVF8dqPOhC/02nRYGSWihYzibOT6FkJDLXxha9Yow=' \
-    TK_REFRESH='4/GD3351RJHG2tbflXm+ndyLSjDbkb4Fajbz75Tr0Rg=' \
     TK_ACCESS_LIFE_TIME=15 \
     TK_REFRESH_LIFE_TIME=10080
 
