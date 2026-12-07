@@ -1,0 +1,64 @@
+service:
+  user-service:
+    build: .
+    ports: 
+      - "8080:8080"
+      - "6060:6060"
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      RD_HOST: redis
+      RD_PORT: 6379
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  migrate:
+    build: .
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:18-alpine
+  environment:
+    POSTGRES_USER: user
+    POSTGRES_DB: user-service
+    POSTGRES_PASSWORD: ${DB_PASS}
+  ports:
+    - "5432:5432"
+  volumes:
+    - pgdata: /var/lib/postgresql
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U user -d user-service"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+
+  redis:
+    image: redis-7:alpine
+    command: ["redis-server", "--requirepass", "${RD_PASS}", "--appendonly", "yes"]
+    ports: 
+      - "6379:6379"
+    volumes:
+      - redisdata: /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${RD_PASS}", "ping"]
+      interval: 5s,
+      timeout: 3s
+      retries: 5
+
+    
+
+volumes:
+  pgdata:
+  redisdata:

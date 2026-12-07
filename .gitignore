@@ -6,3 +6,4 @@ merge_go/
 merge_md/
 merged.go.md
 *.test.exe/*.exe
+secrets/
