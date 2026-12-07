@@ -45,6 +45,8 @@ func main() {
 	dataBase, err := postgres.NewDataBase(dbCtx, configManager)
 	if err != nil {
 		log.Fatalf("fail connect database err %v", err)
+	} else {
+		slog.Info("Database connection success!")
 	}
 
 	configManager.OnChange("data_base_config", func(ctx context.Context, opt any) {
@@ -61,6 +63,8 @@ func main() {
 	cacheRepo, err := reporedis.NewRepository(cacheCtx, configManager)
 	if err != nil {
 		log.Fatalf("fail connect cache redis repo err %v", err)
+	} else {
+		slog.Info("Cache repo connection success!")
 	}
 
 	configManager.OnChange("redis_config", func(ctx context.Context, opt any) {
@@ -80,6 +84,8 @@ func main() {
 	err = grpcServer.Start(configManager.Get().GRPCConf.Port)
 	if err != nil {
 		log.Fatalf("fail start grpc server err %v", err)
+	} else {
+		slog.Info("GRPC server start success!")
 	}
 
 	shardLimiter := limiter.NewShardLimiter(10, 1000, 10.0,

@@ -22,6 +22,7 @@ services:
   migrate:
     build: .
     env_file: .env
+    entrypoint: ["/app/migrate"]
     environment:
       DB_HOST: db
       DB_PORT: 5432
@@ -29,7 +30,7 @@ services:
       db:
         condition: service_healthy
     restart: no
-    
+
   db:
     image: postgres:18-alpine
     environment:
