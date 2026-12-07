@@ -81,7 +81,7 @@ func (md *UtilMiddleware) TraceControl(next http.Handler) http.Handler {
 func (md *UtilMiddleware) Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// FIXME добавить запись метаданных
-		data := make(map[string]string)
+		data := make(map[string]any)
 		data["Method"] = r.Method
 		data["Host"] = r.Host
 		data["Ip"] = r.RemoteAddr
@@ -99,6 +99,7 @@ func (md *UtilMiddleware) Logger(next http.Handler) http.Handler {
 
 		event := domain.NewAuditEvent(domain.EventInboxRequestStart, domain.EventPlaceMiddleware,
 			true, nil, "", traceId)
+		event.Metadata = data
 		md.audit.Log(r.Context(), event)
 
 		shellWriter := ShellResponseWrite{
