@@ -54,7 +54,7 @@ func main() {
 	})
 
 	userStore := postgres.NewUserStore(dataBase)
-	audit := postgres.NewAuditService(dataBase, 100, 5*time.Minute, 5*time.Minute)
+	audit := postgres.NewAuditService(dataBase, 100, 30*time.Second, 30*time.Second)
 	audit.Init()
 
 	cacheCtx, cacheCtxCancel := context.WithTimeout(ctx, 5*time.Second)
