@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 FROM golang:1.27-alpine AS builder
 
 RUN apk add --no-cache git
@@ -6,11 +7,11 @@ WORKDIR /src
 
 COPY go.mod go.sum ./
 
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . . 
 
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/user-service . \
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/user-service . \
   && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/migrate ./cmd/migrate 
 
 FROM alpine:3.19
