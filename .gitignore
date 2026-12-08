@@ -7,3 +7,5 @@ merge_md/
 merged.go.md
 *.test.exe/*.exe
 secrets/
+.gigacode_vsc
+.gigacode_vsc/

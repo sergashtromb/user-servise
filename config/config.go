@@ -89,7 +89,7 @@ func (cm *ConfigManager) Init(ctx context.Context, configFile string) {
 	f := file.Provider(configFile)
 
 	if err := cm.kn.Load(f, yaml.Parser()); err != nil {
-		fmt.Printf("Dont load config file err=%v\n", err)
+		//fmt.Printf("Dont load config file err=%v\n", err)
 	} else {
 		hasConfFile = true
 	}
