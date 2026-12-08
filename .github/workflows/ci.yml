@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: user_service
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    
+    env:
+      DB_USER: test
+      DB_PASS: test
+      DB_PORT: 5432
+      DB_NAME: user-service
+      DB_HOST: localhost
+      DB_MAX_CONN: "15"
+      DB_MIN_CONN: "3"
+
+      RD_HOST: localhost
+      RD_PORT: 6379
+      RD_PASS: ''
+      RD_DB_NUM: "0"
+
+      TK_ACCESS: ${{ secrets.TK_ACCESS }}
+      TK_REFRESH: ${{ secrets.TK_REFRESH }}
+      LOG_LEVEL: debug
+    
+    steps:
+      - uses: actions/checkout@4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.27
+          cache: true
+      
+      - name: Download dependencies
+        run: go mod download
+      
+      - name: Run migrations
+        run: go run ./cmd/migrate
+
+      - name: Run tests
+        run: go test -race -count=1 ./..
+
+        

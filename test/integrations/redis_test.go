@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 	"user_service/config"
@@ -22,6 +23,9 @@ import (
 func init() {
 	os.Setenv("TK_ACCESS", "wbOVF8dqPOhC/02nRYGSWihYzibOT6FkJDLXxha9Yow=")
 	os.Setenv("TK_REFRESH", "4/GD3351RJHG2tbflXm+ndyLSjDbkb4Fajbz75Tr0Rg=")
+	// Фиксируем lifetime access-токена, чтобы порог "suspicious refresh rate"
+	// (accessLifetime = 60 * TK_ACCESS_LIFE_TIME) был детерминирован в тестах.
+	os.Setenv("TK_ACCESS_LIFE_TIME", "10")
 }
 
 func newConfigIntegration() *config.ConfigManager {
@@ -29,6 +33,40 @@ func newConfigIntegration() *config.ConfigManager {
 	cm := config.NewConfigManager()
 	cm.Init(context.TODO(), "")
 	return cm
+}
+
+// Общие ресурсы на весь пакет: один Redis-клиент и один SessionStore вместо
+// создания новых подключений в каждом тесте (иначе течёт пул соединений).
+var (
+	sharedRedisClient *redis.Client
+	sharedRedisOnce   sync.Once
+	sharedRedisErr    error
+
+	sharedRepo         *reporedis.Repository
+	sharedSessionStore *reporedis.SessionStore
+	sharedStoreOnce    sync.Once
+	sharedStoreErr     error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+
+	if sharedRedisClient != nil {
+		_ = sharedRedisClient.Close()
+	}
+	if sharedRepo != nil {
+		sharedRepo.Shutdown()
+	}
+
+	os.Exit(code)
+}
+
+// flushDB очищает текущую Redis-БД и используется для изоляции кейсов.
+func flushDB(t *testing.T, client *redis.Client) {
+	t.Helper()
+	if _, err := client.FlushDB(context.TODO()).Result(); err != nil {
+		t.Fatalf("fail flush db err:%v", err)
+	}
 }
 
 // SPEC
@@ -2304,53 +2342,68 @@ func TestUpdateIpAdress(t *testing.T) {
 }
 
 func loadRedisClient() (*redis.Client, error) {
+	sharedRedisOnce.Do(func() {
+		util.LoadEnvFile()
 
-	util.LoadEnvFile()
+		cm := newConfigIntegration()
+		redisConfig := cm.Get().RedisConf
 
-	cm := newConfigIntegration()
+		client := redis.NewClient(&redis.Options{
+			Addr: fmt.Sprintf("%s:%s", redisConfig.Host, redisConfig.Port),
+			DB:   redisConfig.DbNum,
 
-	redisConfig := cm.Get().RedisConf
+			Password: redisConfig.Password,
 
-	client := redis.NewClient(&redis.Options{
-		Addr: fmt.Sprintf("%s:%s", redisConfig.Host, redisConfig.Port),
-		DB:   redisConfig.DbNum,
+			PoolSize:        redisConfig.PoolSize,
+			MinIdleConns:    redisConfig.MinIdleConn,
+			MaxIdleConns:    redisConfig.MaxIdleConn,
+			ConnMaxIdleTime: time.Duration(redisConfig.ConnMaxIdleTime) * time.Minute,
+			ConnMaxLifetime: time.Duration(redisConfig.ConnMaxLifetime) * time.Minute,
 
-		Password: redisConfig.Password,
+			DialTimeout:  time.Duration(redisConfig.DialTimeout) * time.Second,
+			ReadTimeout:  time.Duration(redisConfig.ReadTimeout) * time.Second,
+			WriteTimeout: time.Duration(redisConfig.WriteTimeout) * time.Second,
+			PoolTimeout:  time.Duration(redisConfig.PoolTimeout) * time.Second,
+		})
 
-		PoolSize:        redisConfig.PoolSize,
-		MinIdleConns:    redisConfig.MinIdleConn,
-		MaxIdleConns:    redisConfig.MaxIdleConn,
-		ConnMaxIdleTime: time.Duration(redisConfig.ConnMaxIdleTime) * time.Minute,
-		ConnMaxLifetime: time.Duration(redisConfig.ConnMaxLifetime) * time.Minute,
+		if _, err := client.Ping(context.TODO()).Result(); err != nil {
+			sharedRedisErr = err
+			return
+		}
 
-		DialTimeout:  time.Duration(redisConfig.DialTimeout) * time.Second,
-		ReadTimeout:  time.Duration(redisConfig.ReadTimeout) * time.Second,
-		WriteTimeout: time.Duration(redisConfig.WriteTimeout) * time.Second,
-		PoolTimeout:  time.Duration(redisConfig.PoolTimeout) * time.Second,
+		sharedRedisClient = client
 	})
 
-	if _, err := client.Ping(context.TODO()).Result(); err != nil {
-		return nil, err
+	if sharedRedisErr != nil {
+		return nil, sharedRedisErr
 	}
 
-	return client, nil
+	return sharedRedisClient, nil
 }
 
 func loadAndGetSessionStore() (*reporedis.SessionStore, error) {
-	ctx := context.Background()
-	util.LoadEnvFile()
+	sharedStoreOnce.Do(func() {
+		ctx := context.Background()
+		util.LoadEnvFile()
 
-	cm := config.NewConfigManager()
+		cm := config.NewConfigManager()
+		cm.Init(ctx, "")
 
-	cm.Init(ctx, "")
+		repo, err := reporedis.NewRepository(ctx, cm)
+		if err != nil {
+			sharedStoreErr = fmt.Errorf("Failed connect in redis %v", err)
+			return
+		}
 
-	repo, err := reporedis.NewRepository(ctx, cm)
-	if err != nil {
-		return nil, fmt.Errorf("Failed connect in redis %v\n", err)
+		sharedRepo = repo
+
+		au := domain.GetMockAuditService()
+		sharedSessionStore = reporedis.NewSessionStore(repo, au, 60*time.Minute, cm)
+	})
+
+	if sharedStoreErr != nil {
+		return nil, sharedStoreErr
 	}
 
-	au := domain.GetMockAuditService()
-	ss := reporedis.NewSessionStore(repo, au, 60*time.Minute, cm)
-
-	return ss, nil
+	return sharedSessionStore, nil
 }
