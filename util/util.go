@@ -1,7 +1,6 @@
 package util
 
 import (
-	"log"
 	"os"
 	"path/filepath"
 
@@ -12,7 +11,7 @@ func LoadEnvFile() {
 
 	path, err := loadFromPar()
 	if err != nil {
-		log.Fatalf("Failed load env file %v\n", err)
+		//log.Fatalf("Failed load env file %v\n", err)
 	}
 
 	godotenv.Load(path)
