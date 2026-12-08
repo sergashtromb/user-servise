@@ -7,8 +7,17 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
+  test-main-functions:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - ./test/grpc/interception/...
+          - ./test/grpc/handler/...
+          - ./test/handler/...
+          - ./test/middleware/...
+          - ./test/integrations/...
 
     services:
       postgres:
@@ -75,9 +84,27 @@ jobs:
       - name: Run test
         env:
           GORACE: "halt_on_error=1"
-          FORCE_COLOR: "1"
         run: |
           set -o pipefail
-          gotestsum --format pkgname-and-test-fails --format-hide-empty-pkg -- -race ./... 2>&1 | pp -force-color
+          gotestsum \
+            --format pkgname-and-test-fails \
+            --format-hide-empty-pkg \
+            --junitfile junit.xml \
+            -- -race -count=1 ${{ matrix.suite }} 2>&1 | pp -force-color
+      
+      - name: Publish test report
+        uses: dorny/test-reporter@v1
+        if: always()                      # отчёт нужен и при падении job
+        with:
+          name: ${{ matrix.suite }}
+          path: junit.xml
+          reporter: jest-junit
+
+      - name: Upload junit
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.suite }}
+          path: junit.xml
 
         

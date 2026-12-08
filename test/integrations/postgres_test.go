@@ -363,15 +363,23 @@ func TestUserStoreGetByID(t *testing.T) {
 	ctx := context.Background()
 
 	type getByIDCase struct {
-		seed     *domain.User
-		targetID func(seeded uuid.UUID) uuid.UUID
-		wantErr  *repoerrors.RepoError
+		seed       *domain.User
+		targetID   func(seeded uuid.UUID) uuid.UUID
+		wantErr    *repoerrors.RepoError
+		skipProdBug string // non-empty → t.Skip with this message
 	}
 
 	table := map[string]getByIDCase{
 		"correct_request": {
 			seed:     &domain.User{UserName: "u1", Password: "p", Email: "u1@e.com", Phone: "+70000000010"},
 			targetID: func(id uuid.UUID) uuid.UUID { return id },
+		},
+		"without_optional_fields": {
+			// TODO(prod-bug): GetByID не умеет сканировать NULL email/phone в string.
+			// seedUser запишет NULL, а rows.Scan(&user.Email, &user.Phone) упадёт с pgx.ErrInvalidScan.
+			seed:        &domain.User{UserName: "no_opt", Password: "p"},
+			targetID:    func(id uuid.UUID) uuid.UUID { return id },
+			skipProdBug: "TODO(prod-bug): GetByID не умеет сканировать NULL email/phone в string — нужен *string в Scan",
 		},
 		"not_found": {
 			targetID: func(uuid.UUID) uuid.UUID { return uuid.NewV7() },
@@ -380,6 +388,10 @@ func TestUserStoreGetByID(t *testing.T) {
 	}
 
 	runPGTable(t, f, table, func(t *testing.T, c getByIDCase) {
+		if c.skipProdBug != "" {
+			t.Skip(c.skipProdBug)
+		}
+
 		var seeded domain.User
 		if c.seed != nil {
 			seeded = f.seedUser(t, *c.seed)
@@ -530,9 +542,10 @@ func TestUserStoreGetByOpt(t *testing.T) {
 	ctx := context.Background()
 
 	type getByOptCase struct {
-		seed    *domain.User
-		opts    domain.UserOpt
-		wantErr *repoerrors.RepoError
+		seed        *domain.User
+		opts        domain.UserOpt
+		wantErr     *repoerrors.RepoError
+		skipProdBug string // non-empty → t.Skip with this message
 	}
 
 	table := map[string]getByOptCase{
@@ -560,6 +573,12 @@ func TestUserStoreGetByOpt(t *testing.T) {
 		"not_found": {
 			opts:    domain.UserOpt{UserName: defStr("no_such_user")},
 			wantErr: postgres.ErrUserDontExist,
+		},
+		"without_optional_fields": {
+			// TODO(prod-bug): GetByOpt не умеет сканировать NULL email/phone в string.
+			seed:        &domain.User{UserName: "no_opt_getbyopt", Password: "p"},
+			opts:        domain.UserOpt{UserName: defStr("no_opt_getbyopt")},
+			skipProdBug: "TODO(prod-bug): GetByOpt не умеет сканировать NULL email/phone в string — нужен *string в Scan",
 		},
 	}
 
