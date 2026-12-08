@@ -14,6 +14,15 @@ package test
 //   DataBase:     NewDataBase, GetPool, ChangePool, Shutdown
 //   UserStore:    Create, GetByID, GetByEmail, GetByPhone, GetByOpt, Update, Delete, HardDelete
 //   AuditService: Init, Log, Shutdown (включая flush по размеру батча, по тикеру и при shutdown)
+//
+// KNOWN PROD ISSUES (обнаружено тестами):
+//   1. GetByID / GetByOpt не умеют сканировать NULL email/phone в string-поля domain.User.
+//      rows.Scan(&user.Email, &user.Phone) падает с pgx.ErrInvalidScan на NULL.
+//      Фикс: использовать *string в Scan или sql.NullString.
+//      (кейсы "without_optional_fields" в TestUserStoreGetByID и TestUserStoreGetByOpt — t.Skip)
+//   2. AuditService.Shutdown запускает go func(){ wgForProd.Wait(); close(queue) }()
+//      и не дожидается завершения этой горутины. Из теста queue неэкспортируемый, goleak нет.
+//      (кейс "cancelled_context_returns_error" — sleep(50ms) как workaround)
 
 import (
 	"context"
@@ -225,6 +234,13 @@ func emptyBool() opt.Field[bool]        { return opt.Field[bool]{Define: true, V
 // DataBase: NewDataBase / GetPool / ChangePool / Shutdown
 // ============================================================================
 
+// SPEC DataBase.ConnectAndChangePool:
+//
+//	connect_ok          — NewDataBase подключается, GetPool возвращает не-nil пул, Ping проходит
+//	change_pool_ok      — ChangePool заменяет пул: новый пул не равен старому, новый Ping проходит
+//	old_pool_closed     — после ChangePool старый пул закрывается асинхронно (go closePoolWithTimeout),
+//	                      Ping на старом пуле возвращает ошибку в течение 5s
+//	final_pool_closed   — после db.Shutdown() новый (текущий) пул также закрывается
 func TestDataBaseConnectAndChangePool(t *testing.T) {
 	util.LoadEnvFile()
 	cm := newConfigIntegration()
@@ -318,6 +334,7 @@ func TestUserStoreCreate(t *testing.T) {
 		"correct_request": {
 			newUser: domain.User{UserName: "alice", Password: "hash", Email: "alice@example.com", Phone: "+70000000001"},
 			fnCheck: func(t *testing.T, id uuid.UUID) {
+				// uuid.Nil — функция из локального пакета uuid (не stdlib).
 				if id == uuid.Nil() {
 					t.Fatal("returned nil id")
 				}
@@ -406,8 +423,11 @@ func TestUserStoreCreate(t *testing.T) {
 
 // SPEC UserStore.GetByID:
 //
-//	correct_request — вернуть пользователя, данные совпадают с подготовленными
-//	not_found       — несуществующий id -> ErrUserDontExist
+//	correct_request             — вернуть пользователя, данные совпадают с подготовленными
+//	without_optional_fields     — пользователь без email/phone (NULL в БД):
+//	                                TODO(prod-bug): GetByID не сканирует NULL в string,
+//	                                кейс пропускается через t.Skip
+//	not_found                   — несуществующий id -> ErrUserDontExist
 func TestUserStoreGetByID(t *testing.T) {
 	f := newPostgresFixture(t)
 	ctx := context.Background()
@@ -580,13 +600,20 @@ func TestUserStoreGetByPhone(t *testing.T) {
 
 // SPEC UserStore.GetByOpt:
 //
-//	by_username           — поиск по username
-//	by_email              — поиск по email
-//	by_phone              — поиск по phone
-//	skips_deleted_default — без указания IsDeleted фильтрует is_deleted = false,
-//	                        soft-deleted пользователь не находится
-//	include_deleted       — с IsDeleted=true находит soft-deleted пользователя
-//	not_found             — ErrUserDontExist
+//	by_username                     — поиск по username
+//	by_email                        — поиск по email
+//	by_phone                        — поиск по phone
+//	skips_deleted_default           — без указания IsDeleted фильтрует is_deleted = false,
+//	                                    soft-deleted пользователь не находится
+//	include_deleted                 — с IsDeleted=true находит soft-deleted пользователя
+//	not_found                       — ErrUserDontExist
+//	without_optional_fields         — пользователь без email/phone (NULL):
+//	                                    TODO(prod-bug): GetByOpt не сканирует NULL в string,
+//	                                    кейс пропускается через t.Skip
+//	by_username_and_email           — комбинированный поиск по UserName + Email
+//	by_username_and_email_mismatch  — UserName совпадает, Email нет → ErrUserDontExist
+//	include_deleted_with_extra_field— IsDeleted=true + UserName, soft-deleted находится
+//	by_email_null_not_matched       — у seed email = NULL, поиск по non-null → ErrUserDontExist
 func TestUserStoreGetByOpt(t *testing.T) {
 	f := newPostgresFixture(t)
 	ctx := context.Background()
@@ -998,12 +1025,15 @@ func TestUserStoreHardDelete(t *testing.T) {
 
 // SPEC AuditService:
 //
-//	batch_written_on_shutdown    — события копятся в очереди и пишутся батчем при Shutdown,
-//	                               поля (включая JSONB) сохраняются корректно
-//	ticker_flush                 — воркер пишет батч по таймеру без shutdown
-//	log_after_shutdown_returns_error — после Shutdown Log возвращает ErrAuditStopped, БД пуста
-//	cancelled_context_returns_error  — при заполненной очереди и отменённом контексте
-//	                                   Log возвращает context.Canceled, БД пуста
+//	batch_written_on_shutdown         — события копятся в очереди и пишутся батчем при Shutdown,
+//	                                    поля (включая JSONB) сохраняются корректно;
+//	                                    проверяются оба события: ent-1 (success) и ent-2 (failed)
+//	ticker_flush                      — воркер пишет батч по таймеру без shutdown
+//	log_after_shutdown_returns_error  — после Shutdown Log возвращает ErrAuditStopped, БД пуста
+//	cancelled_context_returns_error   — при заполненной очереди и отменённом контексте
+//	                                    Log возвращает context.Canceled, БД пуста;
+//	                                    Shutdown не блокируется (goroutine-закрытие queue)
+//	flush_after_ticker_then_shutdown  — событие зафлашено тикером, Shutdown не дублирует и не теряет
 func TestAuditServiceLog(t *testing.T) {
 	f := newPostgresFixture(t)
 	ctx := context.Background()
@@ -1131,7 +1161,9 @@ func TestAuditServiceLog(t *testing.T) {
 					domain.NewSuccessEvent(domain.EventCreatedUser, domain.EventPlaceStore, "tick", "trace")); err != nil {
 					t.Fatalf("failed log event: %v", err)
 				}
-				f.waitForRows(t, "audit", 1, 3*time.Second)
+				// 5s запас для CI: если writeBatch (timeToFinish=5s) начнёт выполняться
+				// в момент ожидания, тест не упадёт по таймауту раньше завершения батча.
+				f.waitForRows(t, "audit", 1, 5*time.Second)
 				as.Shutdown()
 			},
 			fnCheck: func(t *testing.T, f *pgFixture) {
