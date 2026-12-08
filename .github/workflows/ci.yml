@@ -103,12 +103,13 @@ jobs:
           go run ./cmd/testdocs "${root%/...}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish test report
-        uses: dorny/test-reporter@v1
-        if: always()                      # отчёт нужен и при падении job
+        uses: mikepenz/action-junit-report@v4
+        if: always()
         with:
-          name: ${{ matrix.suite.name }}
-          path: junit.xml
-          reporter: jest-junit
+          report_paths: junit.xml
+          check_name: ${{ matrix.suite.name }}
+          annotate_only: false
+
 
       - name: Upload junit
         uses: actions/upload-artifact@v4
