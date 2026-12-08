@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -41,13 +40,16 @@ func main() {
 		if err != nil || info.IsDir() || !strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		if strings.HasPrefix(filepath.Base(path), ".") || strings.Contains(path, ".git"+string(filepath.Separator)) {
-			return filepath.SkipDir // не лезем в .git, .gigacode_vsc и прочие скрытые
+		if strings.HasPrefix(filepath.Base(path), ".") {
+			return filepath.SkipDir
 		}
 		f, perr := parser.ParseFile(fset, path, nil, parser.ParseComments)
 		if perr != nil {
 			return nil
 		}
+
+		// зона комментариев «свой блок» — от конца предыдущей декларации до текущей функции
+		prevEnd := fset.Position(f.Package).Line
 
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
@@ -56,76 +58,67 @@ func main() {
 			}
 			fnLine := fset.Position(fn.Pos()).Line
 
-			// ближайшие группы комментариев над функцией, в пределах 8 строк
-			var groups []*ast.CommentGroup
-			for _, cg := range f.Comments {
-				end := fset.Position(cg.End()).Line
-				if end < fnLine && fnLine-end <= 8 {
-					groups = append(groups, cg)
-				}
-			}
-			sort.Slice(groups, func(i, j int) bool {
-				return fset.Position(groups[i].End()).Line > fset.Position(groups[j].End()).Line
-			})
-
-			// идём от ближайшей группы вверх, пропуская декоративные разделители
+			// f.Comments упорядочен по позиции — собираем только строки внутри зоны
 			var lines []string
-			prevEnd := fnLine
-			for _, cg := range groups {
+			for _, cg := range f.Comments {
+				start := fset.Position(cg.Pos()).Line
 				end := fset.Position(cg.End()).Line
-				if len(lines) > 0 && prevEnd-end > 2 {
-					break
+				if start <= prevEnd || end >= fnLine {
+					continue
 				}
-				prevEnd = fset.Position(cg.Pos()).Line
 				for _, c := range cg.List {
 					text := strings.TrimSpace(strings.TrimPrefix(c.Text, "//"))
-					if decorative(text) {
-						continue
+					if !decorative(text) {
+						lines = append(lines, text)
 					}
-					lines = append(lines, text)
 				}
-				if len(lines) > 0 {
-					break // дошли до первой осмысленной группы — достаточно
-				}
-			}
-			if len(lines) == 0 {
-				rows = append(rows, row{file: path, name: fn.Name.Name, purpose: "—"})
-				continue
 			}
 
-			// SPEC-формат: описание до "Tests:", кейсы после
-			specIdx, testsIdx := -1, -1
+			purpose := "—"
+			var cases []sub
+
+			testsIdx := -1
 			for i, l := range lines {
-				if strings.HasPrefix(l, "SPEC") && specIdx == -1 {
-					specIdx = i
-				}
 				if strings.TrimSpace(l) == "Tests:" {
 					testsIdx = i
 					break
 				}
 			}
 
-			purpose := "—"
-			var cases []sub
-			if specIdx >= 0 && testsIdx > specIdx {
-				desc := make([]string, 0, testsIdx-specIdx-1)
-				for _, l := range lines[specIdx+1 : testsIdx] {
+			if testsIdx >= 0 {
+				// описание до "Tests:", кейсы после
+				var desc []string
+				for _, l := range lines[:testsIdx] {
+					if strings.HasPrefix(l, "SPEC") {
+						continue // имя теста и так в соседней колонке
+					}
 					if l != "" {
 						desc = append(desc, l)
 					}
 				}
-				purpose = strings.Join(desc, " ")
+				if len(desc) > 0 {
+					purpose = strings.Join(desc, " ")
+				}
 				for _, l := range lines[testsIdx+1:] {
 					if m := caseRe.FindStringSubmatch(l); m != nil {
 						cases = append(cases, sub{name: m[1], desc: strings.TrimSpace(m[2])})
 					}
 				}
-			} else {
-				purpose = strings.Join(lines, " ")
+			} else if len(lines) > 0 {
+				// не табличный тест: весь блок — назначение
+				var desc []string
+				for _, l := range lines {
+					if !strings.HasPrefix(l, "SPEC") && l != "" {
+						desc = append(desc, l)
+					}
+				}
+				if len(desc) > 0 {
+					purpose = strings.Join(desc, " ")
+				}
 			}
 
 			rows = append(rows, row{file: path, name: fn.Name.Name, purpose: purpose, cases: cases})
-			return nil
+			prevEnd = fset.Position(fn.End()).Line
 		}
 		return nil
 	})
@@ -133,10 +126,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		return rows[i].file < rows[j].file ||
-			(rows[i].file == rows[j].file && rows[i].name < rows[j].name)
-	})
 
 	var b strings.Builder
 	b.WriteString("## Назначение тестов\n")
