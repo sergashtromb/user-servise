@@ -98,9 +98,11 @@ jobs:
             -- -race -count=1 ${{ matrix.suite.path }} 2>&1 | pp -force-color
       
       - name: Test catalog
+        if: always()
         run: |
           root="${{ matrix.suite.path }}"
           go run ./cmd/testdocs "${root%/...}" >> "$GITHUB_STEP_SUMMARY"
+
 
       - name: Publish test report
         uses: mikepenz/action-junit-report@v4
