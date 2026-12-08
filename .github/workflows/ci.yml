@@ -78,6 +78,6 @@ jobs:
           FORCE_COLOR: "1"
         run: |
           set -o pipefail
-          gotestsum --format pkgname-and-test-fails --hide-summary=empty -- -race ./... 2>&1 | pp -force-color
+          gotestsum --format pkgname-and-test-fails --format-hide-empty-pkg -- -race ./... 2>&1 | pp -force-color
 
         
