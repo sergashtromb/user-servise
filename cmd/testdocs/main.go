@@ -79,16 +79,19 @@ func parseDoc(doc *ast.CommentGroup) (purpose string, cases [][2]string) {
 			break
 		}
 	}
+
+	var desc []string
 	if testsIdx >= 0 {
-		purpose, _ = splitDoc(lines[:testsIdx])
+		desc, _ = splitDoc(lines[:testsIdx])
 		_, cases = splitDoc(lines[testsIdx+1:])
 	} else {
-		purpose, cases = splitDoc(lines)
+		desc, cases = splitDoc(lines)
 	}
-	if len(purpose) == 0 {
+
+	if len(desc) == 0 {
 		return "—", cases
 	}
-	return strings.Join(purpose, "\n"), cases
+	return strings.Join(desc, "\n"), cases
 }
 
 // firstSentence — короткая строка для заголовка
