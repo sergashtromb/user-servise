@@ -115,5 +115,6 @@ jobs:
         with:
           name: junit-${{ matrix.suite.name }}
           path: junit.xml
+          retention-days: 7
 
         
