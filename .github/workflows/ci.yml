@@ -97,6 +97,10 @@ jobs:
             --junitfile junit.xml \
             -- -race -count=1 ${{ matrix.suite.path }} 2>&1 | pp -force-color
       
+      - name: Test catalog
+        run: |
+          go run ./cmd/testdocs >> "$GITHUB_STEP_SUMMARY"
+
       - name: Publish test report
         uses: dorny/test-reporter@v1
         if: always()                      # отчёт нужен и при падении job

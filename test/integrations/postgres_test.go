@@ -308,6 +308,19 @@ func TestUserStoreCreate(t *testing.T) {
 				if !emailNull || !phoneNull {
 					t.Errorf("optional fields must be NULL in DB, got emailNull=%v phoneNull=%v", emailNull, phoneNull)
 				}
+				// is_deleted == false и created_at IS NOT NULL.
+				var isDeleted bool
+				var createdAtNull bool
+				if err := f.pool.QueryRow(ctx,
+					`SELECT is_deleted, created_at IS NULL FROM users WHERE id = $1;`, id).Scan(&isDeleted, &createdAtNull); err != nil {
+					t.Fatalf("failed query is_deleted/created_at: %v", err)
+				}
+				if isDeleted {
+					t.Errorf("is_deleted must be false for new user")
+				}
+				if createdAtNull {
+					t.Errorf("created_at must NOT be NULL for new user")
+				}
 			},
 		},
 		"duplicate_username": {
@@ -660,18 +673,28 @@ func TestUserStoreUpdate(t *testing.T) {
 			seed: &domain.User{UserName: "u_email", Password: "p", Email: "old@e.com", Phone: "+70000000312"},
 			opts: domain.UserOpt{Email: defStr("new@e.com")},
 			fnCheck: func(t *testing.T, seeded domain.User) {
-				if got := mustGetByID(t, f, seeded.Id); got.Email != "new@e.com" {
+				got := mustGetByID(t, f, seeded.Id)
+				if got.Email != "new@e.com" {
 					t.Errorf("email: want new@e.com got %q", got.Email)
 				}
+				// Verify non-target fields unchanged.
+				want := seeded
+				want.Email = "new@e.com"
+				assertUserEqual(t, &want, got)
 			},
 		},
 		"update_phone": {
 			seed: &domain.User{UserName: "u_phone", Password: "p", Email: "u_phone@e.com", Phone: "+70000000301"},
 			opts: domain.UserOpt{Phone: defStr("+70000000302")},
 			fnCheck: func(t *testing.T, seeded domain.User) {
-				if got := mustGetByID(t, f, seeded.Id); got.Phone != "+70000000302" {
+				got := mustGetByID(t, f, seeded.Id)
+				if got.Phone != "+70000000302" {
 					t.Errorf("phone: want +70000000302 got %q", got.Phone)
 				}
+				// Verify non-target fields unchanged.
+				want := seeded
+				want.Phone = "+70000000302"
+				assertUserEqual(t, &want, got)
 			},
 		},
 		"clear_email": {
@@ -1054,6 +1077,11 @@ func TestAuditServiceLog(t *testing.T) {
 				}
 
 				as.Shutdown()
+
+				// TODO(prod-bug): Shutdown запускает go func(){ wgForProd.Wait(); close(queue) }()
+				// и не дожидается его завершения. Из теста queue неэкспортируемый, goleak в проекте нет.
+				// Ждём, чтобы горутина успела закрыться и не утекла в следующий сабтест.
+				time.Sleep(50 * time.Millisecond)
 			},
 			fnCheck: func(t *testing.T, f *pgFixture) {
 				if n := f.countRows(t, "audit"); n != 0 {
