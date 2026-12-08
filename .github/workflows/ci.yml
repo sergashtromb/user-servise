@@ -13,11 +13,16 @@ jobs:
       fail-fast: false
       matrix:
         suite:
-          - ./test/grpc/interception/...
-          - ./test/grpc/handler/...
-          - ./test/handler/...
-          - ./test/middleware/...
-          - ./test/integrations/...
+          - name: grpc-interception
+            path: ./test/grpc/interception/...
+          - name: grpc-handler
+            path: ./test/grpc/handler/...
+          - name: handler
+            path: ./test/handler/...
+          - name: middleware
+            path: ./test/middleware/...
+          - name: integrations
+            path: ./test/integrations/...
 
     services:
       postgres:
@@ -90,13 +95,13 @@ jobs:
             --format pkgname-and-test-fails \
             --format-hide-empty-pkg \
             --junitfile junit.xml \
-            -- -race -count=1 ${{ matrix.suite }} 2>&1 | pp -force-color
+            -- -race -count=1 ${{ matrix.suite.path }} 2>&1 | pp -force-color
       
       - name: Publish test report
         uses: dorny/test-reporter@v1
         if: always()                      # отчёт нужен и при падении job
         with:
-          name: ${{ matrix.suite }}
+          name: ${{ matrix.suite.name }}
           path: junit.xml
           reporter: jest-junit
 
@@ -104,7 +109,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: junit-${{ matrix.suite }}
+          name: junit-${{ matrix.suite.name }}
           path: junit.xml
 
         

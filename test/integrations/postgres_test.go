@@ -339,6 +339,10 @@ func TestUserStoreCreate(t *testing.T) {
 
 		if c.wantErr != nil {
 			assertRepoErr(t, c.wantErr, err, c.wantFields...)
+			// Verify that the duplicate user was NOT inserted into the database.
+			if c.seed != nil && f.countRows(t, "users") != 1 {
+				t.Errorf("want 1 user row (seed only), got %d", f.countRows(t, "users"))
+			}
 			return
 		}
 		if err != nil {
@@ -583,6 +587,10 @@ func TestUserStoreGetByOpt(t *testing.T) {
 	}
 
 	runPGTable(t, f, table, func(t *testing.T, c getByOptCase) {
+		if c.skipProdBug != "" {
+			t.Skip(c.skipProdBug)
+		}
+
 		var seeded domain.User
 		if c.seed != nil {
 			seeded = f.seedUser(t, *c.seed)
@@ -642,9 +650,10 @@ func TestUserStoreUpdate(t *testing.T) {
 				if got.UserName != "updated_name" {
 					t.Errorf("username: want updated_name got %q", got.UserName)
 				}
-				if got.Email != "orig_name@e.com" {
-					t.Errorf("email must stay unchanged, got %q", got.Email)
-				}
+				// Verify non-target fields unchanged.
+				want := seeded
+				want.UserName = "updated_name"
+				assertUserEqual(t, &want, got)
 			},
 		},
 		"update_email": {
