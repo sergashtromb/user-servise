@@ -68,6 +68,6 @@ jobs:
         run: go run ./cmd/migrate
 
       - name: Run tests
-        run: go test -race -count=1 ./..
+        run: go test -race -count=1 ./...
 
         
