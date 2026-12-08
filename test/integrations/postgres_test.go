@@ -978,6 +978,7 @@ func TestAuditServiceLog(t *testing.T) {
 					t.Fatalf("want 2 audit rows, got %d", n)
 				}
 
+				// --- Проверка event ent-2 (failed) ---
 				var (
 					typ, place string
 					success    bool
@@ -988,36 +989,72 @@ func TestAuditServiceLog(t *testing.T) {
 				row := f.pool.QueryRow(ctx,
 					`SELECT type, place, success, error, old_data, metadata FROM audit WHERE entity_id = $1`, "ent-2")
 				if err := row.Scan(&typ, &place, &success, &errText, &oldData, &metadata); err != nil {
-					t.Fatalf("failed scan audit row: %v", err)
+					t.Fatalf("failed scan audit row ent-2: %v", err)
 				}
 
 				if typ != string(domain.EventLoginFailed) {
-					t.Errorf("type: want %v got %v", domain.EventLoginFailed, typ)
+					t.Errorf("ent-2 type: want %v got %v", domain.EventLoginFailed, typ)
 				}
 				if place != string(domain.EventPlaceHandler) {
-					t.Errorf("place: want %v got %v", domain.EventPlaceHandler, place)
+					t.Errorf("ent-2 place: want %v got %v", domain.EventPlaceHandler, place)
 				}
 				if success {
-					t.Errorf("success must be false")
+					t.Errorf("ent-2 success must be false")
 				}
 				if errText == nil || *errText != "boom" {
-					t.Errorf("error text: want boom got %v", errText)
+					t.Errorf("ent-2 error text: want boom got %v", errText)
 				}
 
 				var oldMap map[string]any
 				if err := json.Unmarshal([]byte(oldData), &oldMap); err != nil {
-					t.Fatalf("old_data is not valid json: %v", err)
+					t.Fatalf("ent-2 old_data is not valid json: %v", err)
 				}
 				if oldMap["field"] != "old" {
-					t.Errorf("old_data mismatch: %v", oldMap)
+					t.Errorf("ent-2 old_data mismatch: %v", oldMap)
 				}
 
 				var metaMap map[string]any
 				if err := json.Unmarshal([]byte(metadata), &metaMap); err != nil {
-					t.Fatalf("metadata is not valid json: %v", err)
+					t.Fatalf("ent-2 metadata is not valid json: %v", err)
 				}
 				if metaMap["ip"] != "1.1.1.1" {
-					t.Errorf("metadata mismatch: %v", metaMap)
+					t.Errorf("ent-2 metadata mismatch: %v", metaMap)
+				}
+
+				// --- Проверка event ent-1 (success) ---
+				var (
+					typ1       string
+					place1     string
+					success1   bool
+					errText1   *string
+					oldData1   string
+					metadata1  string
+				)
+				row1 := f.pool.QueryRow(ctx,
+					`SELECT type, place, success, error, old_data, metadata FROM audit WHERE entity_id = $1`, "ent-1")
+				if err := row1.Scan(&typ1, &place1, &success1, &errText1, &oldData1, &metadata1); err != nil {
+					t.Fatalf("failed scan audit row ent-1: %v", err)
+				}
+
+				if typ1 != string(domain.EventCreatedUser) {
+					t.Errorf("ent-1 type: want %v got %v", domain.EventCreatedUser, typ1)
+				}
+				if place1 != string(domain.EventPlaceStore) {
+					t.Errorf("ent-1 place: want %v got %v", domain.EventPlaceStore, place1)
+				}
+				if !success1 {
+					t.Errorf("ent-1 success must be true")
+				}
+				if errText1 != nil {
+					t.Errorf("ent-1 error must be NULL, got %q", *errText1)
+				}
+				// old_data / new_data / metadata — CopyFrom записывает nil для пустых any,
+				// поэтому в БД это NULL.
+				if oldData1 != "" {
+					t.Errorf("ent-1 old_data must be NULL/empty, got %q", oldData1)
+				}
+				if metadata1 != "" {
+					t.Errorf("ent-1 metadata must be NULL/empty, got %q", metadata1)
 				}
 			},
 		},

@@ -45,7 +45,6 @@ func cleanLine(t string) string {
 	return whatRe.ReplaceAllString(t, "")
 }
 
-// splitDoc: обычные строки -> описание, строки "имя — текст" -> кейсы
 func splitDoc(lines []string) (desc []string, cases [][2]string) {
 	for _, l := range lines {
 		if m := caseRe.FindStringSubmatch(l); m != nil {
@@ -94,7 +93,6 @@ func parseDoc(doc *ast.CommentGroup) (purpose string, cases [][2]string) {
 	return strings.Join(desc, "\n"), cases
 }
 
-// firstSentence — короткая строка для заголовка
 func firstSentence(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexAny(s, ".\n"); i > 0 && i < 160 {
@@ -108,7 +106,6 @@ func firstSentence(s string) string {
 	return s
 }
 
-// renderPurpose — человекочитаемый вывод: короткая фраза + свёрнутые детали со списками
 func renderPurpose(purpose string) string {
 	if purpose == "—" {
 		return "—"
@@ -134,8 +131,7 @@ func renderPurpose(purpose string) string {
 		for _, l := range ls {
 			if listRe.MatchString(l) {
 				flush()
-				item := listRe.ReplaceAllString(l, "- ")
-				b.WriteString(item + "\n")
+				b.WriteString(listRe.ReplaceAllString(l, "- ") + "\n")
 			} else {
 				para = append(para, strings.TrimSpace(l))
 			}
@@ -148,21 +144,26 @@ func renderPurpose(purpose string) string {
 		return strings.ReplaceAll(purpose, "\n", " ")
 	}
 
-	head := firstSentence(lines[0])
-	rest := lines
-	if len(lines) > 1 {
-		rest = lines[1:]
-	} else {
-		// всё уместилось в одну строку, но она длинная: head уже вырезан
-		head = head
-		rest = []string{}
-	}
 	var b strings.Builder
-	b.WriteString(head + "\n\n")
+	b.WriteString(firstSentence(lines[0]) + "\n\n")
 	b.WriteString("<details>\n<summary>Подробнее</summary>\n\n")
-	b.WriteString(render(rest))
+	if len(lines) > 1 {
+		b.WriteString(render(lines[1:]))
+	}
 	b.WriteString("\n</details>")
 	return b.String()
+}
+
+func anchor(file, test string) string {
+	clean := func(s string) string {
+		s = strings.ToLower(s)
+		s = strings.NewReplacer("/", "-", ".", "", "_", "-").Replace(s)
+		return s
+	}
+	if test == "" {
+		return "f-" + clean(file)
+	}
+	return "t-" + clean(file) + "-" + clean(test)
 }
 
 func main() {
@@ -176,7 +177,6 @@ func main() {
 		name, purpose string
 		cases         [][2]string
 	}
-	// файлы в лексикографическом порядке, тесты внутри файла — в порядке объявления
 	files := map[string][]row{}
 	var order []string
 
@@ -215,17 +215,33 @@ func main() {
 	sortStrings(order)
 
 	var b strings.Builder
-	b.WriteString("## Назначение тестов\n")
+
+	// Оглавление: по файлам, внутри — ссылки на каждый тест
+	b.WriteString("<a name=\"toc\"></a>\n")
+	b.WriteString("## Содержание\n\n")
 	for _, path := range order {
-		fmt.Fprintf(&b, "\n### `%s`\n", path)
+		rows := files[path]
+		fmt.Fprintf(&b, "<details>\n<summary><a href=\"#%s\"><code>%s</code></a> — %d тестов</summary>\n\n",
+			anchor(path, ""), path, len(rows))
+		for _, r := range rows {
+			fmt.Fprintf(&b, "- [`%s`](#%s)\n", r.name, anchor(path, r.name))
+		}
+		b.WriteString("\n</details>\n")
+	}
+
+	b.WriteString("\n## Назначение тестов\n")
+	for _, path := range order {
+		fmt.Fprintf(&b, "\n<a name=\"%s\"></a>\n### `%s`\n", anchor(path, ""), path)
 		for _, r := range files[path] {
-			fmt.Fprintf(&b, "\n**`%s`** — %s\n", r.name, renderPurpose(r.purpose))
+			fmt.Fprintf(&b, "\n<a name=\"%s\"></a>\n**`%s`** — %s\n",
+				anchor(path, r.name), r.name, renderPurpose(r.purpose))
 			if len(r.cases) > 0 {
 				b.WriteString("\n| Кейс | Назначение |\n|---|---|\n")
 				for _, c := range r.cases {
 					fmt.Fprintf(&b, "| `%s` | %s |\n", c[0], strings.ReplaceAll(c[1], "|", "\\|"))
 				}
 			}
+			fmt.Fprintf(&b, "\n[↑ к оглавлению](#toc)\n")
 		}
 	}
 	os.Stdout.WriteString(b.String())
