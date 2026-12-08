@@ -5,13 +5,17 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
-var caseRe = regexp.MustCompile(`^([A-Za-z0-9_]+)\s+-\s+(.+)$`)
+// кейс: "имя — описание" (дефис, em dash, en dash)
+var caseRe = regexp.MustCompile(`^([A-Za-z0-9_]+)\s*(?:—|–|-{1,2})\s*(\S.*)$`)
+var whatRe = regexp.MustCompile(`^Что это и что делает\??\s*[—–-]?\s*`)
 
 func decorative(s string) bool {
 	s = strings.TrimSpace(s)
@@ -19,113 +23,123 @@ func decorative(s string) bool {
 		return true
 	}
 	for _, r := range s {
-		if r != '=' && r != '-' && r != ' ' {
+		if r != '=' && r != '-' && r != '—' && r != ' ' {
 			return false
 		}
 	}
 	return true
 }
 
-func main() {
-	fset := token.NewFileSet()
+func cleanLine(t string) string {
+	switch {
+	case strings.HasPrefix(t, "//"):
+		t = strings.TrimPrefix(t, "//")
+	case strings.HasPrefix(t, "/*"):
+		t = strings.TrimSuffix(strings.TrimPrefix(t, "/*"), "*/")
+	}
+	t = strings.TrimSpace(t)
+	if t == "SPEC" || strings.HasPrefix(t, "SPEC ") {
+		return ""
+	}
+	return whatRe.ReplaceAllString(t, "")
+}
 
-	type sub struct{ name, desc string }
+func parseDoc(doc *ast.CommentGroup) (purpose string, cases [][2]string) {
+	if doc == nil {
+		return "—", nil
+	}
+	var lines []string
+	for _, c := range doc.List {
+		t := cleanLine(c.Text)
+		if t != "" && !decorative(t) {
+			lines = append(lines, t)
+		}
+	}
+	if len(lines) == 0 {
+		return "—", nil
+	}
+
+	testsIdx := -1
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "Tests:" {
+			testsIdx = i
+			break
+		}
+	}
+
+	split := func(source []string) (string, [][2]string) {
+		var desc []string
+		var cs [][2]string
+		for _, l := range source {
+			if m := caseRe.FindStringSubmatch(l); m != nil {
+				cs = append(cs, [2]string{m[1], strings.TrimSpace(m[2])})
+			} else {
+				desc = append(desc, l)
+			}
+		}
+		p := "—"
+		if len(desc) > 0 {
+			p = strings.Join(desc, " ")
+		}
+		return p, cs
+	}
+
+	if testsIdx >= 0 {
+		p, _ := split(lines[:testsIdx])
+		_, cs := split(lines[testsIdx+1:])
+		return p, cs
+	}
+	// маркера "Tests:" нет — эвристика: строки вида "имя — описание" это кейсы
+	return split(lines)
+}
+
+func main() {
+	roots := os.Args[1:]
+	if len(roots) == 0 {
+		roots = []string{"."}
+	}
+
+	fset := token.NewFileSet()
 	type row struct {
 		file, name, purpose string
-		cases               []sub
+		cases               [][2]string
 	}
 	var rows []row
 
-	err := filepath.Walk(".", func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || !strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		if strings.HasPrefix(filepath.Base(path), ".") {
-			return filepath.SkipDir
-		}
-		f, perr := parser.ParseFile(fset, path, nil, parser.ParseComments)
-		if perr != nil {
-			return nil
-		}
-
-		// зона комментариев «свой блок» — от конца предыдущей декларации до текущей функции
-		prevEnd := fset.Position(f.Package).Line
-
-		for _, d := range f.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "Test") {
-				continue
+	for _, root := range roots {
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
 			}
-			fnLine := fset.Position(fn.Pos()).Line
-
-			// f.Comments упорядочен по позиции — собираем только строки внутри зоны
-			var lines []string
-			for _, cg := range f.Comments {
-				start := fset.Position(cg.Pos()).Line
-				end := fset.Position(cg.End()).Line
-				if start <= prevEnd || end >= fnLine {
+			if d.IsDir() {
+				if d.Name() != "." && strings.HasPrefix(d.Name(), ".") {
+					return filepath.SkipDir // .git, .gigacode_vsc и прочие скрытые
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			f, perr := parser.ParseFile(fset, path, nil, parser.ParseComments)
+			if perr != nil {
+				return nil
+			}
+			for _, decl := range f.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "Test") {
 					continue
 				}
-				for _, c := range cg.List {
-					text := strings.TrimSpace(strings.TrimPrefix(c.Text, "//"))
-					if !decorative(text) {
-						lines = append(lines, text)
-					}
-				}
+				purpose, cases := parseDoc(fn.Doc)
+				rows = append(rows, row{file: path, name: fn.Name.Name, purpose: purpose, cases: cases})
 			}
-
-			purpose := "—"
-			var cases []sub
-
-			testsIdx := -1
-			for i, l := range lines {
-				if strings.TrimSpace(l) == "Tests:" {
-					testsIdx = i
-					break
-				}
-			}
-
-			if testsIdx >= 0 {
-				// описание до "Tests:", кейсы после
-				var desc []string
-				for _, l := range lines[:testsIdx] {
-					if strings.HasPrefix(l, "SPEC") {
-						continue // имя теста и так в соседней колонке
-					}
-					if l != "" {
-						desc = append(desc, l)
-					}
-				}
-				if len(desc) > 0 {
-					purpose = strings.Join(desc, " ")
-				}
-				for _, l := range lines[testsIdx+1:] {
-					if m := caseRe.FindStringSubmatch(l); m != nil {
-						cases = append(cases, sub{name: m[1], desc: strings.TrimSpace(m[2])})
-					}
-				}
-			} else if len(lines) > 0 {
-				// не табличный тест: весь блок — назначение
-				var desc []string
-				for _, l := range lines {
-					if !strings.HasPrefix(l, "SPEC") && l != "" {
-						desc = append(desc, l)
-					}
-				}
-				if len(desc) > 0 {
-					purpose = strings.Join(desc, " ")
-				}
-			}
-
-			rows = append(rows, row{file: path, name: fn.Name.Name, purpose: purpose, cases: cases})
-			prevEnd = fset.Position(fn.End()).Line
-		}
-		return nil
-	})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+			return nil
+		})
 	}
+
+	sort.Slice(rows, func(i, j int) bool {
+		return rows[i].file < rows[j].file ||
+			(rows[i].file == rows[j].file && rows[i].name < rows[j].name)
+	})
 
 	var b strings.Builder
 	b.WriteString("## Назначение тестов\n")
@@ -139,8 +153,8 @@ func main() {
 		if len(r.cases) > 0 {
 			b.WriteString("\n| Кейс | Назначение |\n|---|---|\n")
 			for _, c := range r.cases {
-				desc := strings.ReplaceAll(c.desc, "|", "\\|")
-				fmt.Fprintf(&b, "| `%s` | %s |\n", c.name, desc)
+				desc := strings.ReplaceAll(c[1], "|", "\\|")
+				fmt.Fprintf(&b, "| `%s` | %s |\n", c[0], desc)
 			}
 		}
 	}

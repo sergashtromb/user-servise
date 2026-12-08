@@ -99,7 +99,8 @@ jobs:
       
       - name: Test catalog
         run: |
-          go run ./cmd/testdocs >> "$GITHUB_STEP_SUMMARY"
+          root="${{ matrix.suite.path }}"
+          go run ./cmd/testdocs "${root%/...}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish test report
         uses: dorny/test-reporter@v1
