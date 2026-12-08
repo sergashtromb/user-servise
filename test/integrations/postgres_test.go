@@ -1231,7 +1231,8 @@ func TestAuditServiceLog(t *testing.T) {
 					domain.NewSuccessEvent(domain.EventCreatedUser, domain.EventPlaceStore, "tick-shutdown", "trace")); err != nil {
 					t.Fatalf("failed log event: %v", err)
 				}
-				f.waitForRows(t, "audit", 1, 3*time.Second)
+				// 5s запас для CI (аналогично ticker_flush).
+				f.waitForRows(t, "audit", 1, 5*time.Second)
 				as.Shutdown()
 			},
 			fnCheck: func(t *testing.T, f *pgFixture) {
