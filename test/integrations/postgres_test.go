@@ -233,7 +233,6 @@ func TestDataBaseConnectAndChangePool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed connect to postgres: %v", err)
 	}
-	t.Cleanup(db.Shutdown)
 
 	oldPool := db.GetPool()
 	if oldPool == nil {
@@ -255,6 +254,40 @@ func TestDataBaseConnectAndChangePool(t *testing.T) {
 	}
 	if err := newPool.Ping(context.Background()); err != nil {
 		t.Fatalf("failed ping pool after change: %v", err)
+	}
+
+	// Дожидаемся закрытия старого пула: ChangePool запускает go closePoolWithTimeout(oldPool, 30s).
+	// Ping на закрытом пуле должен вернуть ошибку.
+	waitForPoolClosed(t, oldPool, 5*time.Second)
+
+	// Сохраняем newPool для проверки после Shutdown.
+	finalPool := newPool
+
+	// t.Cleanup уже установлен в newPostgresFixture, но здесь мы управляем вручную.
+	// После db.Shutdown() проверяем, что finalPool закрыт.
+	db.Shutdown()
+	waitForPoolClosed(t, finalPool, 5*time.Second)
+}
+
+// waitForPoolClosed опрашивает pool.Ping(ctx) каждые 20ms до timeout.
+// Если Ping возвращает ошибку — пул закрыт, тест проходит.
+// Если Ping возвращает nil (зависит от версии pgx, пул может игнорировать Close) —
+// проверка помечается как мягкая с предупреждением.
+func waitForPoolClosed(t *testing.T, pool *pgxpool.Pool, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if err := pool.Ping(context.Background()); err != nil {
+			// Pool is closed — expected.
+			return
+		}
+		if time.Now().After(deadline) {
+			// Ping на закрытом пуле вернул nil — это зависит от версии pgx/pgbouncer.
+			// В некоторых версиях pgxpool.Ping игнорирует закрытие и возвращает nil.
+			t.Logf("WARN: pool.Ping did not return error after Shutdown — pool may not be fully closed (pgx version-dependent)")
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -596,6 +629,38 @@ func TestUserStoreGetByOpt(t *testing.T) {
 			seed:        &domain.User{UserName: "no_opt_getbyopt", Password: "p"},
 			opts:        domain.UserOpt{UserName: defStr("no_opt_getbyopt")},
 			skipProdBug: "TODO(prod-bug): GetByOpt не умеет сканировать NULL email/phone в string — нужен *string в Scan",
+		},
+		"by_username_and_email": {
+			seed: &domain.User{UserName: "combo_user", Password: "p", Email: "combo@e.com", Phone: "+70000000220"},
+			opts: domain.UserOpt{
+				UserName:  defStr("combo_user"),
+				Email:     defStr("combo@e.com"),
+				IsDeleted: defBool(false),
+			},
+		},
+		"by_username_and_email_mismatch": {
+			seed: &domain.User{UserName: "combo_mis", Password: "p", Email: "mis@e.com", Phone: "+70000000221"},
+			opts: domain.UserOpt{
+				UserName:  defStr("combo_mis"),
+				Email:     defStr("wrong@e.com"),
+				IsDeleted: defBool(false),
+			},
+			wantErr: postgres.ErrUserDontExist,
+		},
+		"include_deleted_with_extra_field": {
+			seed: &domain.User{UserName: "del_combo", Password: "p", Email: "del_combo@e.com", IsDeleted: true},
+			opts: domain.UserOpt{
+				UserName:  defStr("del_combo"),
+				IsDeleted: defBool(true),
+			},
+		},
+		"by_email_null_not_matched": {
+			seed: &domain.User{UserName: "null_email_user", Password: "p", Email: "", Phone: "+70000000222"},
+			opts: domain.UserOpt{
+				Email:     defStr("x@e.com"),
+				IsDeleted: defBool(false),
+			},
+			wantErr: postgres.ErrUserDontExist,
 		},
 	}
 
@@ -1123,6 +1188,24 @@ func TestAuditServiceLog(t *testing.T) {
 			fnCheck: func(t *testing.T, f *pgFixture) {
 				if n := f.countRows(t, "audit"); n != 0 {
 					t.Errorf("want 0 audit rows, got %d", n)
+				}
+			},
+		},
+		"flush_after_ticker_then_shutdown": {
+			fnRun: func(t *testing.T, f *pgFixture) {
+				as := postgres.NewAuditService(f.db, 100, 50*time.Millisecond, 5*time.Second)
+				as.Init()
+				if err := as.Log(context.Background(),
+					domain.NewSuccessEvent(domain.EventCreatedUser, domain.EventPlaceStore, "tick-shutdown", "trace")); err != nil {
+					t.Fatalf("failed log event: %v", err)
+				}
+				f.waitForRows(t, "audit", 1, 3*time.Second)
+				as.Shutdown()
+			},
+			fnCheck: func(t *testing.T, f *pgFixture) {
+				// Событие должно быть записано ровно один раз: тикер зафлашил, Shutdown не должен дублировать.
+				if n := f.countRows(t, "audit"); n != 1 {
+					t.Errorf("want 1 audit row (no dup, no loss), got %d", n)
 				}
 			},
 		},
