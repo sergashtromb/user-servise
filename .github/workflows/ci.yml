@@ -96,7 +96,7 @@ jobs:
             --format test2json \
             --junitfile junit.xml \
             -- -race -count=1 ${{ matrix.suite.path }} \
-          | tparse -all -color
+          | tparse -all
       
       - name: Test catalog
         if: always()
