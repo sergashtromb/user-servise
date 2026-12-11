@@ -1,4 +1,4 @@
-name: Main CI (Full Analysis)
+name: Main CI
 
 on:
   push:
@@ -6,13 +6,15 @@ on:
   workflow_dispatch:
 
 permissions:
+  issues: write
   checks: write
-  pull-requests: write
-  contents: read
+
+concurrency:
+  group: main-ci
+  cancel-in-progress: false
 
 jobs:
-  # 1. ТЕСТЫ (Матрица)
-  test-main-functions:
+  test-main:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -28,7 +30,6 @@ jobs:
             path: ./test/middleware/...
           - name: integrations
             path: ./test/integrations/...
-
     services:
       postgres:
         image: postgres:18-alpine
@@ -36,58 +37,38 @@ jobs:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
           POSTGRES_DB: user-service
-        ports:
-          - 5432:5432
+        ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine
-        ports:
-          - 6379:6379
+        ports: ["6379:6379"]
         options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DB_USER: test
       DB_PASS: test
       DB_PORT: 5432
       DB_NAME: user-service
       DB_HOST: localhost
-      DB_MAX_CONN: "15"
-      DB_MIN_CONN: "3"
       RD_HOST: localhost
       RD_PORT: 6379
-      RD_PASS: ''
-      RD_DB_NUM: "0"
       TK_ACCESS: ${{ secrets.TK_ACCESS }}
       TK_REFRESH: ${{ secrets.TK_REFRESH }}
       LOG_LEVEL: debug
-    
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
-          cache: true
-      - name: Download dependencies
-        run: go mod download
-      - name: Install test tools
-        run: go install gotest.tools/gotestsum@v1.13.0
-      - name: Run migrations
-        run: go run ./cmd/migrate
-      - name: Run tests (JUnit + coverage)
+      - run: go mod download
+      - run: go install gotest.tools/gotestsum@v1.13.0
+      - run: go run ./cmd/migrate
+      - name: Run tests
         env:
           GORACE: "halt_on_error=1"
         run: |
-          gotestsum --junitfile junit.xml -- -race -count=1 \
-            -covermode=atomic -coverprofile=coverage-${{ matrix.suite.name }}.out \
-            -coverpkg=./... ${{ matrix.suite.path }}
+          gotestsum --junitfile junit.xml -- -race -count=1 ${{ matrix.suite.path }}
       - name: Publish Test Report
         uses: dorny/test-reporter@v1
         if: always()
@@ -96,110 +77,47 @@ jobs:
           path: junit.xml
           reporter: java-junit
           fail-on-error: false
-      - name: Filter coverage
-        if: always()
-        run: grep -vE '(cmd/|[Mm]ock|\.pb\.go|proto/)' coverage-${{ matrix.suite.name }}.out > coverage-${{ matrix.suite.name }}-filtered.out || true
-      - name: Upload reports
-        uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: reports-${{ matrix.suite.name }}
-          path: |
-            junit.xml
-            coverage-${{ matrix.suite.name }}-filtered.out
-            coverage-${{ matrix.suite.name }}.out
 
-  # 2. ПОЛНОЕ ПОКРЫТИЕ (Как было)
-  coverage-report:
+  handle-failure:
     runs-on: ubuntu-latest
-    needs: test-main-functions
-    if: always()
+    needs: test-main
+    if: failure() # Запускается ТОЛЬКО если тесты упали
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - name: Create or Update Issue
+        uses: actions/github-script@v7
         with:
-          go-version: '1.27.x'
-      - uses: actions/download-artifact@v5
-        with:
-          pattern: reports-*
-          path: coverage-artifacts
-          merge-multiple: true
-      - name: Merge and Generate
-        run: |
-          go install github.com/wadey/gocovmerge@latest
-          gocovmerge coverage-artifacts/coverage-*-filtered.out > total-coverage.out
-          go tool cover -html=total-coverage.out -o total-coverage.html
-          echo "### Итоговое покрытие кода" >> $GITHUB_STEP_SUMMARY
-          go tool cover -func=total-coverage.out | tail -n 1 >> $GITHUB_STEP_SUMMARY
-      - name: Upload merged coverage
-        uses: actions/upload-artifact@v5
-        with:
-          name: total-coverage-report
-          path: total-coverage.*
-
-  # 3. НЕПОКРЫТЫЕ ФУНКЦИИ (Как было)
-  uncovered-report:
-    runs-on: ubuntu-latest
-    needs: coverage-report
-    if: always()
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.x'
-      - uses: actions/download-artifact@v5
-        with:
-          name: total-coverage-report
-          path: ./coverage
-      - name: Generate Uncovered Functions Report
-        run: |
-          echo "### Непокрытые функции (0.0%)" >> $GITHUB_STEP_SUMMARY
-          UNCOVERED=$(go tool cover -func=./coverage/total-coverage.out | awk '$3 == "0.0%"')
-          if [ -z "$UNCOVERED" ]; then
-            echo "🎉 **Отлично!** Нет функций с нулевым покрытием." >> $GITHUB_STEP_SUMMARY
-          else
-            echo "$UNCOVERED" | awk '{ split($1, a, ":"); n=split(a[1], p, "/"); dir=""; for(i=1;i<n;i++) dir=dir (i>1?"/":"") p[i]; if(dir!=cd){if(cd!="") print "</details>\n"; print "<details><summary><b>📁 " dir "</b></summary>\n\n| Файл | Функция | Покрытие |\n|---|---|---|"; cd=dir} print "| `" p[n] "` | `" $2 "` | " $3 " |"} END {if(cd!="") print "</details>"}' >> $GITHUB_STEP_SUMMARY
-          fi
-
-  # 4. ПОЛНЫЙ DEADCODE
-  dead-code-analysis:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.x'
-      - name: Install and Run deadcode
-        run: |
-          go install golang.org/x/tools/cmd/deadcode@latest
-          echo "### 🧹 Неиспользуемый код (Dead Code)" >> $GITHUB_STEP_SUMMARY
-          DEADCODE_OUT=$(deadcode -test ./... 2>&1 | grep -vE '(cmd/|[Mm]ock|\.pb\.go|proto/)' || true)
-          if [ -z "$DEADCODE_OUT" ]; then
-            echo "🎉 **Отлично!** Нет неиспользуемого кода." >> $GITHUB_STEP_SUMMARY
-          else
-            echo "| Файл | Строка | Функция |" >> $GITHUB_STEP_SUMMARY
-            echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
-            echo "$DEADCODE_OUT" | sed -E 's#(.*):([0-9]+):[0-9]+: unreachable func: (.*)#| `\1` | \2 | `\3` |#' >> $GITHUB_STEP_SUMMARY
-          fi
-
-  # 5. ПОЛНЫЙ DUPL
-  duplication-analysis:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.x'
-      - name: Install golangci-lint
-        run: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.61.0
-      - name: Run dupl
-        run: |
-          echo "### 🧬 Дублирование кода" >> $GITHUB_STEP_SUMMARY
-          golangci-lint run --disable-all --enable dupl --out-format json --config /dev/null ./... 2>/dev/null > dupl.json || true
-          if [ ! -s dupl.json ] || [ "$(cat dupl.json)" == "null" ] || [ "$(cat dupl.json)" == "{}" ]; then
-            echo "🎉 **Отлично!** Дублирования не обнаружено." >> $GITHUB_STEP_SUMMARY
-          else
-            echo "| Файл | Строки | Фрагмент |" >> $GITHUB_STEP_SUMMARY
-            echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
-            cat dupl.json | jq -r '.Issues[] | "| `" + .Pos.Filename + "` | " + (.Pos.Line|tostring) + " | `" + (.Text | gsub("\\n"; " ") | .[0:80]) + "...` |"' >> $GITHUB_STEP_SUMMARY
-          fi
+          script: |
+            const title = '[CI Failure] Main branch tests failed';
+            const label = 'ci-failure';
+            
+            // 1. Ищем открытый Issue
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label
+            });
+            
+            const existing = issues.data.find(i => i.title === title);
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            
+            if (existing) {
+              // 2. Если нашли — добавляем комментарий
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `⚠️ Тесты снова упали. [Ссылка на запуск](${runUrl})`
+              });
+              core.info(`Обновлен существующий Issue #${existing.number}`);
+            } else {
+              // 3. Если не нашли — создаем новый
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: title,
+                body: `Тесты в ветке main упали.\n\n[Ссылка на упавший запуск](${runUrl})`,
+                labels: [label]
+              });
+              core.info('Создан новый Issue');
+            }

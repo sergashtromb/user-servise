@@ -842,7 +842,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 		Agent           string
 		Exp             time.Time
 		IssAt           time.Time
-		Iss             string
 		IpReq           string
 		AgentReq        string
 		DeviceIdReq     string
@@ -850,7 +849,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 		XRealIp         string
 		Forwarded       string
 		SessionIp       string
-		Sessions        *domain.Session
 		MethodMustCall  []string
 		MethodNoCall    []string
 		fnSetUpMock     func()
@@ -866,12 +864,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "1.1.1.1:1234",
 			SessionIp:      "1.1.1.1",
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
-			Sessions:       &trueSession,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -898,10 +894,8 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			MethodMustCall: []string{},
 			MethodNoCall:   []string{"GetSessionByFamilyId"},
-			Sessions:       nil,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 			},
@@ -938,12 +932,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(-5 * time.Minute),
 			IssAt:          time.Now().Add(-20 * time.Minute),
-			Iss:            tokens.Issuer,
 			IpReq:          "1.1.1.1:1234",
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "1.1.1.1",
-			Sessions:       &trueSession,
 			MethodMustCall: []string{},
 			MethodNoCall:   []string{"GetSessionByFamilyId"},
 			fnSetUpMock: func() {
@@ -983,12 +975,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "1.1.1.1:1234",
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "1.1.1.1",
-			Sessions:       &trueSession,
 			MethodMustCall: []string{},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1027,12 +1017,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "3.3.3.3:1234",
 			AgentReq:       "Safari",
 			DeviceIdReq:    "54321",
 			SessionIp:      "1.1.1.1",
-			Sessions:       &trueSession,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{"UpdateIpAdress"}, // UpdateIpAdress вызывается только после успешных проверок контекста (строка 228 auth.go)
 			fnSetUpMock: func() {
@@ -1077,12 +1065,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "3.3.3.3:1234",
 			AgentReq:       "Safari",
 			DeviceIdReq:    "54321",
 			SessionIp:      "1.1.1.1",
-			Sessions:       nil,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1124,12 +1110,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "1.1.1.1:1234",
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "1.1.1.1",
-			Sessions:       &trueSession,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1169,7 +1153,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "10.0.0.1:9999",
 			XForwardedFor:  "203.0.113.50, 70.41.3.18, 150.172.238.176",
 			AgentReq:       "chrome",
@@ -1177,7 +1160,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			SessionIp:      "203.0.113.50",
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
-			Sessions:       &trueSessionWithIp203,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1204,7 +1186,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "10.0.0.1:9999",
 			XForwardedFor:  "198.51.100.23",
 			AgentReq:       "chrome",
@@ -1212,7 +1193,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			SessionIp:      "198.51.100.23",
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
-			Sessions:       &trueSessionWithIp198,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1239,7 +1219,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "10.0.0.1:9999",
 			XRealIp:        "192.0.2.1",
 			AgentReq:       "chrome",
@@ -1247,7 +1226,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			SessionIp:      "192.0.2.1",
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
-			Sessions:       &trueSessionWithIp192,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1274,7 +1252,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "10.0.0.1:9999",
 			XForwardedFor:  "100.200.50.10",
 			XRealIp:        "100.200.50.99",
@@ -1283,7 +1260,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			SessionIp:      "100.200.50.10",
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
-			Sessions:       &trueSessionWithIp100,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1310,7 +1286,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			Agent:          "chrome",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
-			Iss:            tokens.Issuer,
 			IpReq:          "10.0.0.1:9999",
 			XForwardedFor:  "5.5.5.5",
 			AgentReq:       "chrome",
@@ -1318,7 +1293,6 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			SessionIp:      "1.1.1.1",
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
-			Sessions:       &trueSession,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
@@ -1460,6 +1434,11 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 						t.Errorf("fail dont check session, method called %v want dont called", must)
 					}
 				}
+			}
+
+			// Sanity-check: IsError => status >= 400
+			if val.IsError && respOut.Code < 400 {
+				t.Errorf("fail IsError=true but status=%d, want >= 400", respOut.Code)
 			}
 		})
 	}
