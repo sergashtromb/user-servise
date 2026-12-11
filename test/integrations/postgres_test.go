@@ -15,15 +15,6 @@ package test
 //   UserStore:    Create, GetByID, GetByEmail, GetByPhone, GetByOpt, Update, Delete, HardDelete
 //   AuditService: Init, Log, Shutdown (включая flush по размеру батча, по тикеру и при shutdown)
 //
-// KNOWN PROD ISSUES (обнаружено тестами):
-//   1. GetByID / GetByOpt не умеют сканировать NULL email/phone в string-поля domain.User.
-//      rows.Scan(&user.Email, &user.Phone) падает с pgx.ErrInvalidScan на NULL.
-//      Фикс: использовать *string в Scan или sql.NullString.
-//      (кейсы "without_optional_fields" в TestUserStoreGetByID и TestUserStoreGetByOpt — t.Skip)
-//   2. AuditService.Shutdown запускает go func(){ wgForProd.Wait(); close(queue) }()
-//      и не дожидается завершения этой горутины. Из теста queue неэкспортируемый, goleak нет.
-//      (кейс "cancelled_context_returns_error" — sleep(50ms) как workaround)
-
 import (
 	"context"
 	"encoding/json"
@@ -225,10 +216,12 @@ func assertRepoErr(t *testing.T, want *repoerrors.RepoError, err error, fields .
 }
 
 // helpers для сборки domain.UserOpt
-func defStr(v string) opt.Field[string] { return opt.Field[string]{Value: v, Define: true, Valid: true} }
-func defBool(v bool) opt.Field[bool]    { return opt.Field[bool]{Value: v, Define: true, Valid: true} }
-func emptyStr() opt.Field[string]       { return opt.Field[string]{Define: true, Valid: false} }
-func emptyBool() opt.Field[bool]        { return opt.Field[bool]{Define: true, Valid: false} }
+func defStr(v string) opt.Field[string] {
+	return opt.Field[string]{Value: v, Define: true, Valid: true}
+}
+func defBool(v bool) opt.Field[bool] { return opt.Field[bool]{Value: v, Define: true, Valid: true} }
+func emptyStr() opt.Field[string]    { return opt.Field[string]{Define: true, Valid: false} }
+func emptyBool() opt.Field[bool]     { return opt.Field[bool]{Define: true, Valid: false} }
 
 // ============================================================================
 // DataBase: NewDataBase / GetPool / ChangePool / Shutdown
@@ -433,9 +426,9 @@ func TestUserStoreGetByID(t *testing.T) {
 	ctx := context.Background()
 
 	type getByIDCase struct {
-		seed       *domain.User
-		targetID   func(seeded uuid.UUID) uuid.UUID
-		wantErr    *repoerrors.RepoError
+		seed        *domain.User
+		targetID    func(seeded uuid.UUID) uuid.UUID
+		wantErr     *repoerrors.RepoError
 		skipProdBug string // non-empty → t.Skip with this message
 	}
 
@@ -1118,12 +1111,12 @@ func TestAuditServiceLog(t *testing.T) {
 
 				// --- Проверка event ent-1 (success) ---
 				var (
-					typ1       string
-					place1     string
-					success1   bool
-					errText1   *string
-					oldData1   string
-					metadata1  string
+					typ1      string
+					place1    string
+					success1  bool
+					errText1  *string
+					oldData1  string
+					metadata1 string
 				)
 				row1 := f.pool.QueryRow(ctx,
 					`SELECT type, place, success, error, old_data, metadata FROM audit WHERE entity_id = $1`, "ent-1")
