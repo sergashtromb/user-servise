@@ -98,8 +98,9 @@ jobs:
           gotestsum \
             --junitfile junit.xml \
             -- -race -count=1 \
-               -coverprofile=coverage.out \
                -covermode=atomic \
+               -coverprofile=coverage.out \
+               -coverpkg=./... \
                ${{ matrix.suite.path }}
 
       # Выводим красивое дерево тестов в интерфейс GitHub (как в VS Code)
@@ -112,18 +113,24 @@ jobs:
           reporter: java-junit
           fail-on-error: false # Не ломаем пайплайн повторно, он уже упал на шаге тестов
 
+      # Фильтруем coverage.out, исключая сгенерированные моки и cmd/
+      - name: Filter coverage
+        if: always()
+        run: |
+          grep -vE '/(cmd/|Mock|mock)' coverage.out > coverage_filtered.out || true
+
       # Считаем общий процент покрытия и пишем его в Summary
       - name: Generate Coverage Summary
         if: always()
         run: |
           echo "### Покрытие кода (${{ matrix.suite.name }})" >> $GITHUB_STEP_SUMMARY
-          # Извлекаем общий процент из отчета
-          go tool cover -func=coverage.out | tail -n 1 >> $GITHUB_STEP_SUMMARY
+          # Извлекаем общий процент из отфильтрованного отчета
+          go tool cover -func=coverage_filtered.out | tail -n 1 >> $GITHUB_STEP_SUMMARY
 
       # Сохраняем HTML-отчет покрытия, чтобы можно было скачать и посмотреть детально
       - name: Generate HTML coverage report
         if: always()
-        run: go tool cover -html=coverage.out -o coverage.html
+        run: go tool cover -html=coverage_filtered.out -o coverage.html
 
       - name: Upload reports (JUnit & Coverage)
         uses: actions/upload-artifact@v5
@@ -133,5 +140,6 @@ jobs:
           path: |
             junit.xml
             coverage.html
+            coverage_filtered.out
             coverage.out
           retention-days: 7
