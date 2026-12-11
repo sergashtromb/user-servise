@@ -1,0 +1,111 @@
+name: Integration Tests
+
+on:
+  workflow_dispatch: # Позволяет запускать workflow вручную из UI GitHub или VS Code
+    inputs:
+      branch:
+        description: 'Ветка, на которой нужно запустить тесты'
+        required: true
+        default: 'main'
+        type: string
+  # Раскомментируйте строки ниже, если хотите, чтобы интеграционные тесты 
+  # также запускались автоматически при пуше в main
+  # push:
+  #   branches: [main]
+
+permissions:
+  checks: write
+  contents: read
+
+concurrency:
+  group: integration-tests-${{ github.event.inputs.branch || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run-integration-tests:
+    runs-on: ubuntu-latest
+
+    # Поднимаем контейнеры с базами данных
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: user-service
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    
+    # Переменные окружения для подключения к базам и работы токенов
+    env:
+      DB_USER: test
+      DB_PASS: test
+      DB_PORT: 5432
+      DB_NAME: user-service
+      DB_HOST: localhost
+      DB_MAX_CONN: "15"
+      DB_MIN_CONN: "3"
+
+      RD_HOST: localhost
+      RD_PORT: 6379
+      RD_PASS: ''
+      RD_DB_NUM: "0"
+
+      TK_ACCESS: ${{ secrets.TK_ACCESS }}
+      TK_REFRESH: ${{ secrets.TK_REFRESH }}
+      LOG_LEVEL: debug
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Если ветка передана через inputs, берем её. Иначе берем текущую.
+          ref: ${{ github.event.inputs.branch || github.ref }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Install test tools
+        run: |
+          go install gotest.tools/gotestsum@v1.13.0
+
+      - name: Run migrations
+        run: go run ./cmd/migrate
+
+      - name: Run Integration Tests
+        env:
+          GORACE: "halt_on_error=0" # 0, чтобы видеть все ошибки гонок, а не падать на первой
+        run: |
+          gotestsum \
+            --junitfile junit-integration.xml \
+            -- -race -count=1 ./test/integrations/...
+
+      - name: Publish Test Report
+        uses: dorny/test-reporter@v1
+        if: always()
+        with:
+          name: Integration Test Results
+          path: junit-integration.xml
+          reporter: java-junit
+          fail-on-error: true # Если упало — PR/запуск краснеет
