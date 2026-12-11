@@ -92,9 +92,8 @@ jobs:
           GORACE: "halt_on_error=1"
         run: |
           gotestsum \
-            --format test2json \
-            --junitfile junit.xml \
             --jsonfile test-output.json \
+            --junitfile junit.xml \
             -- -race -count=1 \
                -coverprofile=coverage.out \
                -covermode=atomic \
@@ -102,18 +101,17 @@ jobs:
 
       - name: Generate HTML test report
         run: |
-          # Проверяем, что файл с JSON существует и не пуст
+          # Проверяем, что JSON-файл создан и не пуст
           if [ ! -s test-output.json ]; then
-            echo "::error::test-output.json is missing or empty. Cannot generate HTML report."
+            echo "::error::test-output.json is missing or empty."
             exit 1
           fi
-          # Передаём JSON в go-test-report через конвейер, как того требует инструмент
-          cat test-output.json | go-test-report -o report.html
-          # Проверяем, что отчёт создался
-          if [ ! -f report.html ]; then
-            echo "::error::report.html was not generated."
-            exit 1
-          fi
+
+          # Передаём JSON в go-test-report через stdin
+          go-test-report \
+            -t "Test Report — ${{ matrix.suite.name }}" \
+            -o report.html \
+            < test-output.json
 
       - name: Generate HTML coverage report
         run: go tool cover -html=coverage.out -o coverage.html
