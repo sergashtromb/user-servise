@@ -6,6 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Важно для dorny/test-reporter: права на запись проверок и PR
+permissions:
+  checks: write
+  pull-requests: write
+  contents: read
+
 jobs:
   test-main-functions:
     runs-on: ubuntu-latest
@@ -38,7 +44,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-
+      
       redis:
         image: redis:7-alpine
         ports:
@@ -48,7 +54,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-
+    
     env:
       DB_USER: test
       DB_PASS: test
@@ -66,7 +72,7 @@ jobs:
       TK_ACCESS: ${{ secrets.TK_ACCESS }}
       TK_REFRESH: ${{ secrets.TK_REFRESH }}
       LOG_LEVEL: debug
-
+    
     steps:
       - uses: actions/checkout@v4
 
@@ -74,56 +80,58 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: true
-
+      
       - name: Download dependencies
         run: go mod download
-
+      
       - name: Install test tools
         run: |
-          # Фиксируем версии, чтобы CI оставался воспроизводимым
           go install gotest.tools/gotestsum@v1.13.0
-          go install github.com/vakenbolt/go-test-report@v0.9.3
 
       - name: Run migrations
         run: go run ./cmd/migrate
 
-      - name: Run tests (JUnit + JSON + coverage)
+      - name: Run tests (JUnit + coverage)
         env:
           GORACE: "halt_on_error=1"
         run: |
           gotestsum \
-            --jsonfile test-output.json \
             --junitfile junit.xml \
             -- -race -count=1 \
                -coverprofile=coverage.out \
                -covermode=atomic \
                ${{ matrix.suite.path }}
 
-      - name: Generate HTML test report
+      # Выводим красивое дерево тестов в интерфейс GitHub (как в VS Code)
+      - name: Publish Test Report (Native UI)
+        uses: dorny/test-reporter@v1
+        if: always() # Запускаем даже если тесты упали
+        with:
+          name: Tests (${{ matrix.suite.name }})
+          path: junit.xml
+          reporter: java-junit
+          fail-on-error: false # Не ломаем пайплайн повторно, он уже упал на шаге тестов
+
+      # Считаем общий процент покрытия и пишем его в Summary
+      - name: Generate Coverage Summary
+        if: always()
         run: |
-          # Проверяем, что JSON-файл создан и не пуст
-          if [ ! -s test-output.json ]; then
-            echo "::error::test-output.json is missing or empty."
-            exit 1
-          fi
+          echo "### Покрытие кода (${{ matrix.suite.name }})" >> $GITHUB_STEP_SUMMARY
+          # Извлекаем общий процент из отчета
+          go tool cover -func=coverage.out | tail -n 1 >> $GITHUB_STEP_SUMMARY
 
-          # Передаём JSON в go-test-report через stdin
-          go-test-report \
-            -t "Test Report — ${{ matrix.suite.name }}" \
-            -o report.html \
-            < test-output.json
-
+      # Сохраняем HTML-отчет покрытия, чтобы можно было скачать и посмотреть детально
       - name: Generate HTML coverage report
+        if: always()
         run: go tool cover -html=coverage.out -o coverage.html
 
-      - name: Upload reports
-        uses: actions/upload-artifact@v5   # v5 работает на Node.js 24, v4 устарел после 16.09.2026
+      - name: Upload reports (JUnit & Coverage)
+        uses: actions/upload-artifact@v5
         if: always()
         with:
           name: reports-${{ matrix.suite.name }}
           path: |
             junit.xml
-            report.html
             coverage.html
             coverage.out
           retention-days: 7
