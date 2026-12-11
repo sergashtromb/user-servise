@@ -116,12 +116,6 @@ jobs:
       - name: Generate HTML coverage report
         run: go tool cover -html=coverage.out -o coverage.html
 
-      - name: Test catalog
-        if: always()
-        run: |
-          root="${{ matrix.suite.path }}"
-          go run ./cmd/testdocs "${root%/...}" >> "$GITHUB_STEP_SUMMARY"
-
       - name: Upload reports
         uses: actions/upload-artifact@v5   # v5 работает на Node.js 24, v4 устарел после 16.09.2026
         if: always()
