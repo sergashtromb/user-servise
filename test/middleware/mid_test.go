@@ -1324,6 +1324,9 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
 					Return(&trueSession, nil).
 					Once()
+				sessionStoreMock.On("UpdateIpAdress", context.Background(), id1, familyId1, "5.5.5.5").
+					Return(nil).
+					Once()
 			},
 			fnGetRespResult: func() *ResponseResult {
 				respNew := httptest.NewRecorder()
