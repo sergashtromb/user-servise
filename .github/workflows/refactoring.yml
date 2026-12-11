@@ -23,9 +23,9 @@ jobs:
 
       - name: Install tools
         run: |
-          # ВАЖНО: устанавливаем через go install, чтобы версия Go совпадала с проектом!
+          # ИСПРАВЛЕНИЕ: Обновляем golangci-lint до v2.x для совместимости с Go 1.27
+          go install github.com/golangci/golangci-lint/cmd/golangci-lint@v2.12.2
           go install golang.org/x/tools/cmd/deadcode@v0.51.0
-          go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.61.0
 
       - name: Generate Report
         id: report
