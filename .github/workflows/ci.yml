@@ -153,7 +153,6 @@ jobs:
             echo "Нажмите на папку, чтобы развернуть список:" >> $GITHUB_ENV
             echo "" >> $GITHUB_ENV
             
-            # Группируем по папкам с помощью awk и оборачиваем в <details>
             echo "$UNCOVERED" | awk '
               {
                   split($1, a, ":")
@@ -188,7 +187,6 @@ jobs:
             const label = 'coverage';
             const body = process.env.BODY;
             
-            // Если все покрыто, закрываем Issue
             const isFullyCovered = body.includes('🎉 **Потрясающе!**');
             const newState = isFullyCovered ? 'closed' : 'open';
 
@@ -221,11 +219,11 @@ jobs:
               core.info('Создан новый Issue по покрытию');
             }
 
-  # 4. ОБРАБОТКА ПАДЕНИЯ ТЕСТОВ (как было, с красивым Issue)
+  # 4. ОБРАБОТКА ПАДЕНИЯ ТЕСТОВ
   handle-failure:
     runs-on: ubuntu-latest
     needs: test-main
-    if: failure()
+    if: always() && needs.test-main.result == 'failure'
     steps:
       - name: Create or Update Issue
         uses: actions/github-script@v7
