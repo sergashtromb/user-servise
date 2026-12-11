@@ -49,6 +49,15 @@ var (
 		WWWAns:     `Bearer realm="user-service"`,
 	}
 
+	// ErrTokenMissing — Authorization token is required (empty header)
+	ErrTokenMissing = OperationError{
+		Err:        "unauthorized",
+		Code:       "MISSING_TOKEN",
+		Message:    "Authorization token is required.",
+		StatusCode: 401,
+		WWWAns:     "Bearer",
+	}
+
 	// ErrSessionNotFound — user session is invalid or user not found
 	ErrSessionNotFound = OperationError{
 		Err:        "Unauthorized",

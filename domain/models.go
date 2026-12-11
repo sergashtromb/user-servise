@@ -97,8 +97,8 @@ type OperationUserData struct {
 }
 
 type OperationError struct {
-	StatusCode int
-	WWWAns     string
+	StatusCode int    `json:"-"`
+	WWWAns     string `json:"-"`
 	Err        string `json:"error"`
 	Code       string `json:"code"`
 	Message    string `json:"message"`

@@ -1834,6 +1834,13 @@ func TestAuthentication(t *testing.T) {
 		return r
 	}
 
+	emptyToken := func() *ResponseResult {
+		r := errAnswer(http.StatusUnauthorized, domain.ErrTokenMissing)
+		r.Headers.Set("WWW-Authenticate",
+			`Bearer`)
+		return r
+	}
+
 	type TableTest struct {
 		Comm           string
 		IsError        bool
@@ -1996,7 +2003,7 @@ func TestAuthentication(t *testing.T) {
 				resetMock(&userStoreBD.Mock, t)
 				resetMock(&sessionStore.Mock, t)
 			},
-			fnReadyAnswer:  invalidTokenAnswer,
+			fnReadyAnswer:  emptyToken,
 			fnCheckMethods: checkMethods,
 		},
 		"expired_token": {
