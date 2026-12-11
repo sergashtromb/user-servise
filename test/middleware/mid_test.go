@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -915,7 +916,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSession, nil).
 					Once()
 			},
@@ -1074,10 +1075,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{"UpdateIpAdress"}, // UpdateIpAdress вызывается только после успешных проверок контекста (строка 228 auth.go)
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSession, nil).
 					Once()
-				sessionStoreMock.On("DeleteByRefresh", context.Background(), id1, familyId1).
+				sessionStoreMock.On("DeleteByRefresh", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(nil).
 					Once()
 			},
@@ -1123,7 +1124,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return((*domain.Session)(nil), nil).
 					Once()
 			},
@@ -1169,7 +1170,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return((*domain.Session)(nil), errors.New("fail session store")).
 					Once()
 			},
@@ -1214,7 +1215,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSessionWithIp203, nil).
 					Once()
 			},
@@ -1248,7 +1249,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSessionWithIp198, nil).
 					Once()
 			},
@@ -1282,7 +1283,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSessionWithIp192, nil).
 					Once()
 			},
@@ -1317,7 +1318,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSessionWithIp100, nil).
 					Once()
 			},
@@ -1351,10 +1352,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSession, nil).
 					Once()
-				sessionStoreMock.On("UpdateIpAdress", context.Background(), id1, familyId1, "5.5.5.5").
+				sessionStoreMock.On("UpdateIpAdress", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1, "5.5.5.5").
 					Return(nil).
 					Once()
 			},
@@ -1498,6 +1499,15 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 				t.Errorf("fail IsError=true but status=%d, want >= 400", respOut.Code)
 			}
 
+			// Проверка: каждый вызов mock-а получил контекст с уникальным trace_id
+			for i, call := range sessionStoreMock.Calls {
+				if len(call.Arguments) > 0 {
+					if ctx, ok := call.Arguments.Get(0).(context.Context); ok {
+						checkContextTraceId(ctx, t, i)
+					}
+				}
+			}
+
 			// Verify GetSessionByFamilyId return value matches val.Sessions
 			if val.Sessions != nil {
 				for _, call := range sessionStoreMock.Calls {
@@ -1538,4 +1548,29 @@ func generateRandomIPWithPort() string {
 	port := r.Intn(65535) + 1
 
 	return fmt.Sprintf("%s:%d", ip, port)
+}
+
+// uuidRegex проверяет формат UUID (v4/v7: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)
+var uuidRegex = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// checkContextTraceId проверяет, что контекст содержит trace_id с уникальным идентификатором (UUID)
+func checkContextTraceId(ctx context.Context, t *testing.T, callIndex int) {
+	traceIdVal := ctx.Value(domain.TraceKey)
+	if traceIdVal == nil {
+		t.Errorf("fail call[%d]: context has no trace_id", callIndex)
+		return
+	}
+	traceId, ok := traceIdVal.(string)
+	if !ok {
+		t.Errorf("fail call[%d]: trace_id is not a string, got %T", callIndex, traceIdVal)
+		return
+	}
+	if traceId == "" {
+		t.Errorf("fail call[%d]: trace_id is empty", callIndex)
+		return
+	}
+	if !uuidRegex.MatchString(traceId) {
+		t.Errorf("fail call[%d]: trace_id is not a unique identifier (UUID format), got %q", callIndex, traceId)
+		return
+	}
 }
