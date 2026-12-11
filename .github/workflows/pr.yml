@@ -78,20 +78,22 @@ jobs:
           name: PR Tests (${{ matrix.suite.name }})
           path: junit.xml
           reporter: java-junit
-          fail-on-error: true # В PR тесты должны блокировать слияние
+          fail-on-error: true
 
   incremental-analysis:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # Обязательно для --new-from-rev
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
+          
       - name: Install tools
         run: |
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.61.0
+          # ИСПРАВЛЕНИЕ: Устанавливаем через go install, чтобы версия Go совпадала
+          go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.61.0
           go install golang.org/x/tools/cmd/deadcode@latest
 
       - name: Run Incremental Analysis (dupl, unused)
