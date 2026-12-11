@@ -25,7 +25,7 @@ func (sr *ShellResponseWrite) WriteHeader(statusCode int) {
 }
 
 func (sr *ShellResponseWrite) Write(b []byte) (int, error) {
-	sr.bodySize = len(b)
+		sr.bodySize += len(b)
 	return sr.ResponseWriter.Write(b)
 }
 

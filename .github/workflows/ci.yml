@@ -117,7 +117,7 @@ jobs:
       - name: Filter coverage
         if: always()
         run: |
-          grep -vE '/(cmd/|Mock|mock)' coverage-${{ matrix.suite.name }}.out > coverage-${{ matrix.suite.name }}-filtered.out || true
+          grep -vE '(cmd/|[Mm]ock)' coverage-${{ matrix.suite.name }}.out > coverage-${{ matrix.suite.name }}-filtered.out || true
 
       - name: Upload reports (JUnit & Coverage)
         uses: actions/upload-artifact@v5
