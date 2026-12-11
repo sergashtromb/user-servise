@@ -497,6 +497,11 @@ func TestUpdateRefreshToken(t *testing.T) {
 						t.Fatalf("unmarshal json out %v", err)
 					}
 
+					if outdata == nil {
+						t.Errorf("fail response body is empty or invalid JSON")
+						return
+					}
+
 					if data["token_type"] != outdata["token_type"] || data["expires_in"] != outdata["expires_in"] {
 						t.Errorf("fail http body dont equal")
 					}
@@ -1156,6 +1161,11 @@ func TestRegistrationUser(t *testing.T) {
 					var outdata map[string]any
 					if err := json.Unmarshal(rec.Body.Bytes(), &outdata); err != nil {
 						t.Fatalf("unmarshal json out %v", err)
+					}
+
+					if outdata == nil {
+						t.Errorf("fail response body is empty or invalid JSON")
+						return
 					}
 
 					if data["token_type"] != outdata["token_type"] ||

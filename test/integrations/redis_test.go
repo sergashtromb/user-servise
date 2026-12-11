@@ -1607,6 +1607,11 @@ func TestCreateGracePeriodic(t *testing.T) {
 				data, err := client.HGetAll(context.TODO(), graceKey1).Result()
 				if err != nil {
 					t.Errorf("fail check grace periodic return error %v", err)
+					return
+				}
+				if data == nil {
+					t.Errorf("fail grace periodic data is nil")
+					return
 				}
 
 				checkGrace := &domain.GracePeriodic{}
@@ -1792,7 +1797,18 @@ func TestCreateGracePeriodic(t *testing.T) {
 					return
 				}
 
+				// Ждём истечения grace periodic: используем t.Deadline для защиты от зависания в CI.
+			deadline, ok := t.Deadline()
+			if ok {
+				remaining := time.Until(deadline) - 5*time.Second
+				if remaining > 0 && remaining < 30*time.Second {
+					time.Sleep(remaining)
+				} else {
+					time.Sleep(30 * time.Second)
+				}
+			} else {
 				time.Sleep(30 * time.Second)
+			}
 			},
 			fnCheck: func() {
 				hexUserId1 := hex.EncodeToString(userId1[:])

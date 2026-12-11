@@ -329,7 +329,7 @@ func TestUserStoreCreate(t *testing.T) {
 			fnCheck: func(t *testing.T, id uuid.UUID) {
 				// uuid.Nil — функция из локального пакета uuid (не stdlib).
 				if id == uuid.Nil() {
-					t.Fatal("returned nil id")
+					t.Fatalf("returned nil id")
 				}
 				got := mustGetByID(t, f, id)
 				if got.UserName != "alice" || got.Email != "alice@example.com" || got.Phone != "+70000000001" {
