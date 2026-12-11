@@ -1,9 +1,11 @@
 name: Refactoring Tracker
 
 on:
+  push:
+    branches: [main] # Запускается сразу после мержа PR в main
   schedule:
-    - cron: '0 0 * * 1' # Каждый понедельник в 00:00
-  workflow_dispatch: # Позволяет запустить вручную
+    - cron: '0 0 * * 1' # И раз в неделю для подстраховки
+  workflow_dispatch: # И вручную
 
 permissions:
   issues: write
@@ -14,63 +16,74 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
-      
+
       - name: Install tools
         run: |
+          # ВАЖНО: устанавливаем через go install, чтобы версия Go совпадала с проектом!
           go install golang.org/x/tools/cmd/deadcode@latest
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.61.0
+          go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.61.0
 
       - name: Generate Report
         id: report
         run: |
-          # 1. Ищем мертвый код
-          DEADCODE=$(deadcode -test ./... 2>&1 | grep -vE '(cmd/|[Mm]ock|\.pb\.go|proto/)' || true)
-          
-          # 2. Ищем дубли (порог 100 токенов)
-          DUPL=$(golangci-lint run --disable-all --enable dupl --out-format line-number ./... 2>&1 | grep -vE '(cmd/|[Mm]ock|\.pb\.go|proto/)' || true)
-          
-          # Формируем тело Issue
-          echo "BODY<<EOF" >> $GITHUB_ENV
+          echo "REPORT<<EOF" >> $GITHUB_ENV
           echo "## 🧹 Еженедельный отчет по чистоте кода" >> $GITHUB_ENV
-          echo "Этот Issue обновляется автоматически каждый понедельник." >> $GITHUB_ENV
+          echo "Этот Issue обновляется автоматически при изменениях в ветке \`main\`." >> $GITHUB_ENV
           echo "" >> $GITHUB_ENV
           
+          # --- 1. DEADCODE ---
+          DEADCODE=$(deadcode -test ./... 2>&1 | grep -vE '(cmd/|[Mm]ock|\.pb\.go|proto/)' || true)
           echo "### 🪦 Мертвый код (Dead Code)" >> $GITHUB_ENV
           if [ -z "$DEADCODE" ]; then
             echo "🎉 Отлично! Неиспользуемого кода не найдено." >> $GITHUB_ENV
           else
-            echo "\`\`\`text" >> $GITHUB_ENV
-            echo "$DEADCODE" >> $GITHUB_ENV
-            echo "\`\`\`" >> $GITHUB_ENV
+            echo "| Файл | Строка | Функция |" >> $GITHUB_ENV
+            echo "|---|---|---|" >> $GITHUB_ENV
+            # Форматируем вывод в таблицу
+            echo "$DEADCODE" | sed -E 's#(.*):([0-9]+):[0-9]+: unreachable func: (.*)#| `\1` | \2 | `\3` |#' >> $GITHUB_ENV
           fi
           
           echo "" >> $GITHUB_ENV
+
+          # --- 2. DUPL ---
+          # Запускаем линтер с выводом в JSON
+          DUPL_JSON=$(golangci-lint run --disable-all --enable dupl --out-format json --config /dev/null ./... 2>/dev/null || true)
+          
           echo "### 🧬 Дублирование кода (Dupl)" >> $GITHUB_ENV
-          if [ -z "$DUPL" ]; then
+          if [ -z "$DUPL_JSON" ] || [ "$DUPL_JSON" == "{}" ] || [ "$DUPL_JSON" == "null" ]; then
             echo "🎉 Отлично! Дублей не найдено." >> $GITHUB_ENV
           else
-            echo "\`\`\`text" >> $GITHUB_ENV
-            echo "$DUPL" >> $GITHUB_ENV
-            echo "\`\`\`" >> $GITHUB_ENV
+            echo "| Файл | Строка | Текст дубля (фрагмент) |" >> $GITHUB_ENV
+            echo "|---|---|---|" >> $GITHUB_ENV
+            # Извлекаем данные с помощью jq. Заменяем переносы строк на пробелы и обрезаем до 80 символов
+            echo "$DUPL_JSON" | jq -r '.Issues[]? | "| `" + .Pos.Filename + "` | " + (.Pos.Line|tostring) + " | `" + (.Text | gsub("\\n"; " ") | .[0:80]) + "...` |"' >> $GITHUB_ENV
           fi
+          
+          echo "" >> $GITHUB_ENV
+          echo "---" >> $GITHUB_ENV
+          echo "*Отметьте галочкой исправленные пункты. Если все проблемы решены, Issue закроется автоматически при следующем запуске.*" >> $GITHUB_ENV
           echo "EOF" >> $GITHUB_ENV
 
       - name: Create or Update Refactoring Issue
         uses: actions/github-script@v7
         env:
-          BODY: ${{ env.BODY }}
+          BODY: ${{ env.REPORT }}
         with:
           script: |
             const title = '[Refactoring] Cleanup Tracker';
             const label = 'refactoring';
             const body = process.env.BODY;
             
-            // Если проблем нет — закрываем Issue
-            const isEmpty = body.includes('🎉 Отлично! Неиспользуемого кода не найдено.') && body.includes('🎉 Отлично! Дублей не найдено.');
-            const newState = isEmpty ? 'closed' : 'open';
+            // Проверяем, остались ли проблемы (есть ли таблицы с ошибками)
+            const hasDeadCode = body.includes('| `') && body.includes('Мертвый код') && !body.includes('🎉 Отлично! Неиспользуемого кода не найдено.');
+            const hasDupl = body.includes('| `') && body.includes('Дублирование кода') && !body.includes('🎉 Отлично! Дублей не найдено.');
+            
+            // Если проблем нет, закрываем Issue. Если есть — открываем/оставляем открытым.
+            const newState = (hasDeadCode || hasDupl) ? 'open' : 'closed';
 
             const issues = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
@@ -90,7 +103,7 @@ jobs:
                 state: newState
               });
               core.info(`Обновлен Issue #${existing.number}, статус: ${newState}`);
-            } else {
+            } else if (newState === 'open') {
               await github.rest.issues.create({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
