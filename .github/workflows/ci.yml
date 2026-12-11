@@ -102,10 +102,18 @@ jobs:
 
       - name: Generate HTML test report
         run: |
-          go-test-report \
-            -t "Test Report — ${{ matrix.suite.name }}" \
-            -o report.html \
-            < test-output.json
+          # Проверяем, что файл с JSON существует и не пуст
+          if [ ! -s test-output.json ]; then
+            echo "::error::test-output.json is missing or empty. Cannot generate HTML report."
+            exit 1
+          fi
+          # Передаём JSON в go-test-report через конвейер, как того требует инструмент
+          cat test-output.json | go-test-report -o report.html
+          # Проверяем, что отчёт создался
+          if [ ! -f report.html ]; then
+            echo "::error::report.html was not generated."
+            exit 1
+          fi
 
       - name: Generate HTML coverage report
         run: go tool cover -html=coverage.out -o coverage.html
