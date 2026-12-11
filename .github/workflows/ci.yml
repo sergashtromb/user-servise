@@ -6,12 +6,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Права для dorny/test-reporter
 permissions:
   checks: write
   pull-requests: write
   contents: read
 
 jobs:
+  # ============================================================================
+  # 1. ЗАПУСК ТЕСТОВ (МАТРИЦА)
+  # ============================================================================
   test-main-functions:
     runs-on: ubuntu-latest
     strategy:
@@ -114,6 +118,7 @@ jobs:
       - name: Filter coverage
         if: always()
         run: |
+          # Исключаем cmd/, моки и сгенерированный protobuf-код
           grep -vE '(cmd/|[Mm]ock|\.pb\.go|proto/)' coverage-${{ matrix.suite.name }}.out > coverage-${{ matrix.suite.name }}-filtered.out || true
 
       - name: Upload reports (JUnit & Coverage)
@@ -127,6 +132,9 @@ jobs:
             coverage-${{ matrix.suite.name }}.out
           retention-days: 7
 
+  # ============================================================================
+  # 2. ОБЪЕДИНЕНИЕ И ИТОГОВОЕ ПОКРЫТИЕ
+  # ============================================================================
   coverage-report:
     runs-on: ubuntu-latest
     needs: test-main-functions
@@ -169,6 +177,9 @@ jobs:
             total-coverage.html
           retention-days: 7
 
+  # ============================================================================
+  # 3. ОТЧЕТ О НЕПОКРЫТЫХ ФУНКЦИЯХ (С ГРУППИРОВКОЙ)
+  # ============================================================================
   uncovered-report:
     runs-on: ubuntu-latest
     needs: coverage-report
@@ -191,17 +202,44 @@ jobs:
         run: |
           echo "### Непокрытые функции (0.0%)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Файл | Функция | Покрытие |" >> $GITHUB_STEP_SUMMARY
-          echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
 
-          UNCOVERED=$(go tool cover -func=./coverage/total-coverage.out | awk '$3 == "0.0%" {sub(/:.*/, "", $1); print "| `" $1 "` | `" $2 "` | " $3 "|"}')
+          UNCOVERED=$(go tool cover -func=./coverage/total-coverage.out | awk '$3 == "0.0%"')
 
           if [ -z "$UNCOVERED" ]; then
-            echo "| 🎉 Отлично! | Нет функций с нулевым покрытием | 100% |" >> $GITHUB_STEP_SUMMARY
+            echo "🎉 **Отлично!** Нет функций с нулевым покрытием." >> $GITHUB_STEP_SUMMARY
           else
-            echo "$UNCOVERED" >> $GITHUB_STEP_SUMMARY
+            # Группируем по папкам с помощью <details> и <summary>
+            echo "$UNCOVERED" | awk '
+              {
+                  split($1, arr, ":")
+                  file_path = arr[1]
+                  
+                  n = split(file_path, path, "/")
+                  dir = ""
+                  for (i = 1; i < n; i++) {
+                      dir = dir (i > 1 ? "/" : "") path[i]
+                  }
+                  filename = path[n]
+                  
+                  if (dir != current_dir) {
+                      if (current_dir != "") print "</details>\n"
+                      print "<details>"
+                      print "<summary><b>📁 " dir "</b></summary>\n"
+                      print "| Файл | Функция | Покрытие |"
+                      print "|---|---|---|"
+                      current_dir = dir
+                  }
+                  print "| `" filename "` | `" $2 "` | " $3 " |"
+              }
+              END {
+                  if (current_dir != "") print "</details>"
+              }
+            ' >> $GITHUB_STEP_SUMMARY
           fi
 
+  # ============================================================================
+  # 4. АНАЛИЗ НЕИСПОЛЬЗУЕМОГО КОДА (DEAD CODE)
+  # ============================================================================
   dead-code-analysis:
     runs-on: ubuntu-latest
     steps:
@@ -230,7 +268,9 @@ jobs:
             echo "$DEADCODE_OUT" | sed -E 's#(.*):([0-9]+):[0-9]+: unreachable func: (.*)#| `\1` | \2 | `\3` |#' >> $GITHUB_STEP_SUMMARY
           fi
 
-  # НОВЫЙ ДЖОБ: Поиск структурного дублирования кода (Type 2/3)
+  # ============================================================================
+  # 5. АНАЛИЗ ДУБЛИРОВАНИЯ КОДА (DUPL)
+  # ============================================================================
   duplication-analysis:
     runs-on: ubuntu-latest
     steps:
@@ -250,8 +290,6 @@ jobs:
           echo "### 🧬 Дублирование кода (structural clones)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
-          # Запускаем только линтер dupl, порог 100 токенов, вывод в JSON
-          # Исключаем тесты и сгенерированный код через встроенные исключения golangci-lint
           golangci-lint run \
             --disable-all \
             --enable dupl \
@@ -259,13 +297,11 @@ jobs:
             --config /dev/null \
             ./... 2>/dev/null > dupl-report.json || true
 
-          # Проверяем, есть ли находки
           if [ ! -s dupl-report.json ] || [ "$(cat dupl-report.json)" == "null" ] || [ "$(cat dupl-report.json)" == "{}" ]; then
             echo "| 🎉 Отлично! | Дублирования кода не обнаружено |" >> $GITHUB_STEP_SUMMARY
           else
             echo "| Файл | Строки | Текст дубля |" >> $GITHUB_STEP_SUMMARY
             echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
             
-            # Парсим JSON с помощью jq (предустановлен на ubuntu-latest)
             cat dupl-report.json | jq -r '.Issues[] | "| `" + .Pos.Filename + "` | " + (.Pos.Line|tostring) + " | `" + (.Text | gsub("\\n"; " ") | .[0:100]) + "...` |"' >> $GITHUB_STEP_SUMMARY
           fi
