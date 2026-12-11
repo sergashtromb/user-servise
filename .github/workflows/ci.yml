@@ -90,6 +90,42 @@ jobs:
             const title = '[CI Failure] Main branch tests failed';
             const label = 'ci-failure';
             
+            // Собираем данные о коммите
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const commitUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/commit/${context.sha}`;
+            const shortSha = context.sha.substring(0, 7);
+            const actor = context.actor;
+
+            // Красивое тело для НОВОГО Issue
+            const issueBody = `
+            ## 🚨 Внимание: Тесты в ветке \`main\` упали
+
+            Последний коммит нарушил стабильность сборки.
+
+            | Параметр | Значение |
+            | :--- | :--- |
+            | **Коммит** | [\`${shortSha}\`](${commitUrl}) |
+            | **Автор** | @${actor} |
+            | **Запуск** | [🔗 Открыть логи в GitHub Actions](${runUrl}) |
+
+            ### 🛠 Что делать?
+            1. Перейдите по ссылке на запуск.
+            2. В матрице (списке слева) найдите упавший джоб (например, \`handler\` или \`integrations\`).
+            3. Изучите логи шага \`Run tests\`.
+            4. Посмотрите во вкладку **Summary** этого запуска — там может быть детальный отчет от \`dorny/test-reporter\`.
+
+            *Если вы запушите исправление, и оно снова упадет, в этот Issue добавится комментарий.*
+            `;
+
+            // Текст для КОММЕНТАРИЯ (если Issue уже существует)
+            const commentBody = `
+            🔄 **Тесты снова упали!**
+            
+            - **Коммит:** [\`${shortSha}\`](${commitUrl})
+            - **Автор:** @${actor}
+            - **Логи:** [Открыть запуск](${runUrl})
+            `;
+            
             // 1. Ищем открытый Issue
             const issues = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
@@ -99,15 +135,14 @@ jobs:
             });
             
             const existing = issues.data.find(i => i.title === title);
-            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             
             if (existing) {
-              // 2. Если нашли — добавляем комментарий
+              // 2. Если нашли — добавляем красивый комментарий
               await github.rest.issues.createComment({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: existing.number,
-                body: `⚠️ Тесты снова упали. [Ссылка на запуск](${runUrl})`
+                body: commentBody
               });
               core.info(`Обновлен существующий Issue #${existing.number}`);
             } else {
@@ -116,7 +151,7 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 title: title,
-                body: `Тесты в ветке main упали.\n\n[Ссылка на упавший запуск](${runUrl})`,
+                body: issueBody,
                 labels: [label]
               });
               core.info('Создан новый Issue');
