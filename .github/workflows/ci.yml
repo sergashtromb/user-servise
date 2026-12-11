@@ -6,7 +6,6 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Важно для dorny/test-reporter: права на запись проверок и PR
 permissions:
   checks: write
   pull-requests: write
@@ -103,7 +102,6 @@ jobs:
                -coverpkg=./... \
                ${{ matrix.suite.path }}
 
-      # Выводим красивое дерево тестов в интерфейс GitHub (как в VS Code)
       - name: Publish Test Report (Native UI)
         uses: dorny/test-reporter@v1
         if: always()
@@ -113,7 +111,6 @@ jobs:
           reporter: java-junit
           fail-on-error: false
 
-      # Фильтруем coverage, исключая сгенерированные моки, cmd и protobuf
       - name: Filter coverage
         if: always()
         run: |
@@ -205,7 +202,6 @@ jobs:
             echo "$UNCOVERED" >> $GITHUB_STEP_SUMMARY
           fi
 
-  # НОВЫЙ ДЖОБ: Поиск неиспользуемого кода (Dead Code)
   dead-code-analysis:
     runs-on: ubuntu-latest
     steps:
@@ -226,13 +222,50 @@ jobs:
           echo "| Файл | Строка | Функция |" >> $GITHUB_STEP_SUMMARY
           echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
 
-          # Запускаем deadcode, исключая сгенерированные файлы и моки
           DEADCODE_OUT=$(deadcode -test ./... 2>&1 | grep -vE '(cmd/|[Mm]ock|\.pb\.go|proto/)' || true)
 
           if [ -z "$DEADCODE_OUT" ]; then
             echo "| 🎉 Отлично! | - | Нет неиспользуемого кода |" >> $GITHUB_STEP_SUMMARY
           else
-            # Форматируем вывод в красивую таблицу
-            # Пример вывода: user_service/infrastructure/reporedis/index/index.go:36:1: unreachable func: NewIndexManager
             echo "$DEADCODE_OUT" | sed -E 's#(.*):([0-9]+):[0-9]+: unreachable func: (.*)#| `\1` | \2 | `\3` |#' >> $GITHUB_STEP_SUMMARY
+          fi
+
+  # НОВЫЙ ДЖОБ: Поиск структурного дублирования кода (Type 2/3)
+  duplication-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+
+      - name: Install golangci-lint
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.61.0
+
+      - name: Run dupl analysis
+        run: |
+          echo "### 🧬 Дублирование кода (structural clones)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          # Запускаем только линтер dupl, порог 100 токенов, вывод в JSON
+          # Исключаем тесты и сгенерированный код через встроенные исключения golangci-lint
+          golangci-lint run \
+            --disable-all \
+            --enable dupl \
+            --out-format json \
+            --config /dev/null \
+            ./... 2>/dev/null > dupl-report.json || true
+
+          # Проверяем, есть ли находки
+          if [ ! -s dupl-report.json ] || [ "$(cat dupl-report.json)" == "null" ] || [ "$(cat dupl-report.json)" == "{}" ]; then
+            echo "| 🎉 Отлично! | Дублирования кода не обнаружено |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Файл | Строки | Текст дубля |" >> $GITHUB_STEP_SUMMARY
+            echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
+            
+            # Парсим JSON с помощью jq (предустановлен на ubuntu-latest)
+            cat dupl-report.json | jq -r '.Issues[] | "| `" + .Pos.Filename + "` | " + (.Pos.Line|tostring) + " | `" + (.Text | gsub("\\n"; " ") | .[0:100]) + "...` |"' >> $GITHUB_STEP_SUMMARY
           fi
