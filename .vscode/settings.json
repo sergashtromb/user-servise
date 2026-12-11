@@ -1,3 +1,7 @@
 {
-    "go.test.timeout": "2m"
+    "go.test.timeout": "2m",
+    "github-actions.enableFeature": "all",
+    "yaml.schemas": {
+        "https://raw.githubusercontent.com/github/actionlint/main/.actionlint.yaml": ["*.yml", "*.yaml"]
+    }
 }

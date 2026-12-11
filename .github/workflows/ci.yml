@@ -81,7 +81,8 @@ jobs:
       - name: Install test formatters
         run: |
           go install gotest.tools/gotestsum@latest
-          go install github.com/maruel/panicparse/v2/cmd/pp@latest
+          go install github.com/mfrister/tparse@latest
+
 
       - name: Run migrations
         run: go run ./cmd/migrate
@@ -92,25 +93,16 @@ jobs:
         run: |
           set -o pipefail
           gotestsum \
-            --format pkgname-and-test-fails \
-            --format-hide-empty-pkg \
+            --format test2json \
             --junitfile junit.xml \
-            -- -race -count=1 ${{ matrix.suite.path }} 2>&1 | pp -force-color
+            -- -race -count=1 ${{ matrix.suite.path }} \
+          | tparse -all -color
       
       - name: Test catalog
         if: always()
         run: |
           root="${{ matrix.suite.path }}"
           go run ./cmd/testdocs "${root%/...}" >> "$GITHUB_STEP_SUMMARY"
-
-
-      - name: Publish test report
-        uses: mikepenz/action-junit-report@v4
-        if: always()
-        with:
-          report_paths: junit.xml
-          check_name: ${{ matrix.suite.name }}
-          annotate_only: false
 
 
       - name: Upload junit
