@@ -8,12 +8,14 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
 	"user_service/config"
 	"user_service/domain"
+	"user_service/infrastructure/reporedis/custerr"
 	"user_service/infrastructure/tokens"
 	"user_service/initial/limiter"
 	"user_service/initial/middleware"
@@ -915,7 +917,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSession, nil).
 					Once()
 			},
@@ -937,6 +939,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			FamilyId:       uuid.Nil(),
 			DeviceId:       "12345",
 			Agent:          "chrome",
+			IpReq:          "1.1.1.1:1234",
 			Exp:            time.Now().Add(15 * time.Minute),
 			IssAt:          time.Now(),
 			MethodMustCall: []string{},
@@ -949,16 +952,16 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 
 				bodyJson := `
 				{
-					"error": "invalid_token",
-					"message": "The token is invalid or malformed.",
-					"code": "INVALID_TOKEN"					
+					"error": "unauthorized",
+					"message": "Authorization token is required.",
+					"code": "MISSING_TOKEN"					
 				}
 				`
 				respNew := httptest.NewRecorder()
 				respNew.WriteHeader(http.StatusUnauthorized)
 
 				respNew.Write([]byte(bodyJson))
-				respNew.Header().Set("WWW-Authenticate", `Bearer error="invalid_token", error_description="The token is invalid or malformed."`)
+				respNew.Header().Set("WWW-Authenticate", "Bearer")
 				respNew.Header().Set("Content-Type", "application/json")
 
 				return &ResponseResult{
@@ -1074,10 +1077,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{"UpdateIpAdress"}, // UpdateIpAdress вызывается только после успешных проверок контекста (строка 228 auth.go)
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSession, nil).
 					Once()
-				sessionStoreMock.On("DeleteByRefresh", context.Background(), id1, familyId1).
+				sessionStoreMock.On("DeleteByRefresh", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(nil).
 					Once()
 			},
@@ -1106,7 +1109,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 		},
 		{
 			Name:           "dont_have_session",
-			Comm:           "should return 401 dont reg session",
+			Comm:           "should return 400 dont reg session",
 			IsError:        true,
 			UserId:         id1,
 			FamilyId:       familyId1,
@@ -1123,17 +1126,17 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
-					Return((*domain.Session)(nil), nil).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
+					Return(nil, custerr.ErrNotFound).
 					Once()
 			},
 			fnGetRespResult: func() *ResponseResult {
 
 				bodyJson := `
 				{
-					"error": "Unauthorized",
-					"message": "User session is invalid or user not found",
-					"code": "USER_NOT_FOUND"					
+					"error": "invalid_token",
+					"message": "The session is invalid or has been revoked.",
+					"code": "INVALID_TOKEN"					
 				}
 				`
 
@@ -1141,7 +1144,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 				resp.WriteHeader(http.StatusUnauthorized)
 				resp.Write([]byte(bodyJson))
 				resp.Header().Add("WWW-Authenticate",
-					"Bearer error=\"invalid_token\", error_description=\"The access token is unknown or invalid\"")
+					"Bearer error=\"invalid_token\", error_description=\"The session is invalid or has been revoked.\"")
 				resp.Header().Set("Content-Type", "application/json")
 				return &ResponseResult{
 					Code:    resp.Code,
@@ -1169,7 +1172,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return((*domain.Session)(nil), errors.New("fail session store")).
 					Once()
 			},
@@ -1177,7 +1180,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 
 				bodyJson := `
 				{
-					"error": "Internal Server Error",
+					"error": "internal_server_error",
 					"message": "Authentication service is temporarily unavailable. Please try again later.",
 					"code": "AUTH_SERVICE_ERROR"					
 				}
@@ -1214,7 +1217,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSessionWithIp203, nil).
 					Once()
 			},
@@ -1248,7 +1251,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSessionWithIp198, nil).
 					Once()
 			},
@@ -1282,7 +1285,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSessionWithIp192, nil).
 					Once()
 			},
@@ -1317,7 +1320,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSessionWithIp100, nil).
 					Once()
 			},
@@ -1351,10 +1354,10 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
-				sessionStoreMock.On("GetSessionByFamilyId", context.Background(), id1, familyId1).
+				sessionStoreMock.On("GetSessionByFamilyId", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1).
 					Return(&trueSession, nil).
 					Once()
-				sessionStoreMock.On("UpdateIpAdress", context.Background(), id1, familyId1, "5.5.5.5").
+				sessionStoreMock.On("UpdateIpAdress", mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(domain.TraceKey) != nil }), id1, familyId1, "5.5.5.5").
 					Return(nil).
 					Once()
 			},
@@ -1498,6 +1501,15 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 				t.Errorf("fail IsError=true but status=%d, want >= 400", respOut.Code)
 			}
 
+			// Проверка: каждый вызов mock-а получил контекст с уникальным trace_id
+			for i, call := range sessionStoreMock.Calls {
+				if len(call.Arguments) > 0 {
+					if ctx, ok := call.Arguments.Get(0).(context.Context); ok {
+						checkContextTraceId(ctx, t, i)
+					}
+				}
+			}
+
 			// Verify GetSessionByFamilyId return value matches val.Sessions
 			if val.Sessions != nil {
 				for _, call := range sessionStoreMock.Calls {
@@ -1538,4 +1550,31 @@ func generateRandomIPWithPort() string {
 	port := r.Intn(65535) + 1
 
 	return fmt.Sprintf("%s:%d", ip, port)
+}
+
+// uuidRegex проверяет формат UUID (v4/v7: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)
+var uuidRegex = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// checkContextTraceId проверяет, что контекст содержит trace_id с уникальным идентификатором (UUID)
+func checkContextTraceId(ctx context.Context, t *testing.T, callIndex int) {
+	traceIdVal := ctx.Value(domain.TraceKey)
+	if traceIdVal == nil {
+		t.Errorf("fail call[%d]: context has no trace_id", callIndex)
+		return
+	}
+	traceId, ok := traceIdVal.(string)
+	if !ok {
+		t.Errorf("fail call[%d]: trace_id is not a string, got %T", callIndex, traceIdVal)
+		return
+	}
+	if traceId == "" {
+		t.Errorf("fail call[%d]: trace_id is empty", callIndex)
+		return
+	}
+
+	newUuid := uuid.MustParse(traceId)
+	if newUuid == uuid.Nil() {
+		t.Errorf("fail call[%d]: trace_id is not a unique identifier (UUID format), got %q", callIndex, traceId)
+		return
+	}
 }

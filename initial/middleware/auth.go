@@ -114,7 +114,7 @@ func (am *AuthMiddleware) CheckInboxAccessToken(next http.Handler) http.Handler 
 		}
 
 		if token == "" {
-			SendError(w, oc, &domain.ErrTokenInvalidMsg, am.audit, domain.EventAutheticationFailed)
+			SendError(w, oc, &domain.ErrTokenMissing, am.audit, domain.EventAutheticationFailed)
 			return
 		}
 
