@@ -38,7 +38,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-      
+
       redis:
         image: redis:7-alpine
         ports:
@@ -48,7 +48,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    
+
     env:
       DB_USER: test
       DB_PASS: test
@@ -66,51 +66,64 @@ jobs:
       TK_ACCESS: ${{ secrets.TK_ACCESS }}
       TK_REFRESH: ${{ secrets.TK_REFRESH }}
       LOG_LEVEL: debug
-    
+
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: 1.27
+          go-version: '1.27.x'
           cache: true
-      
+
       - name: Download dependencies
         run: go mod download
-      
-      - name: Install test formatters
-        run: |
-          go install gotest.tools/gotestsum@latest
-          go install github.com/mfrister/tparse@latest
 
+      - name: Install test tools
+        run: |
+          # Фиксируем версии, чтобы CI оставался воспроизводимым
+          go install gotest.tools/gotestsum@v1.13.0
+          go install github.com/vakenbolt/go-test-report@v0.9.3
 
       - name: Run migrations
         run: go run ./cmd/migrate
 
-      - name: Run test
+      - name: Run tests (JUnit + JSON + coverage)
         env:
           GORACE: "halt_on_error=1"
         run: |
-          set -o pipefail
           gotestsum \
             --format test2json \
             --junitfile junit.xml \
-            -- -race -count=1 ${{ matrix.suite.path }} \
-          | tparse -all
-      
+            --jsonfile test-output.json \
+            -- -race -count=1 \
+               -coverprofile=coverage.out \
+               -covermode=atomic \
+               ${{ matrix.suite.path }}
+
+      - name: Generate HTML test report
+        run: |
+          go-test-report \
+            -t "Test Report — ${{ matrix.suite.name }}" \
+            -o report.html \
+            < test-output.json
+
+      - name: Generate HTML coverage report
+        run: go tool cover -html=coverage.out -o coverage.html
+
       - name: Test catalog
         if: always()
         run: |
           root="${{ matrix.suite.path }}"
           go run ./cmd/testdocs "${root%/...}" >> "$GITHUB_STEP_SUMMARY"
 
-
-      - name: Upload junit
-        uses: actions/upload-artifact@v4
+      - name: Upload reports
+        uses: actions/upload-artifact@v5   # v5 работает на Node.js 24, v4 устарел после 16.09.2026
         if: always()
         with:
-          name: junit-${{ matrix.suite.name }}
-          path: junit.xml
+          name: reports-${{ matrix.suite.name }}
+          path: |
+            junit.xml
+            report.html
+            coverage.html
+            coverage.out
           retention-days: 7
-
-        
