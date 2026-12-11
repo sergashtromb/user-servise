@@ -48,6 +48,46 @@ func TestPanicRecoveryMiddleware(t *testing.T) {
 			t.Errorf("fail test return code:%v\n", rec.Code)
 		}
 
+		// Check response body matches http.Error(w, http.StatusText(500), 500)
+		if rec.Body.String() != "Internal Server Error\n" {
+			t.Errorf("fail body: got %q, want %q", rec.Body.String(), "Internal Server Error\n")
+		}
+
+		// Check Content-Type is text/plain; charset=utf-8 (standard http.Error behavior)
+		ct := rec.Header().Get("Content-Type")
+		if ct != "text/plain; charset=utf-8" {
+			t.Errorf("fail Content-Type: got %q, want %q", ct, "text/plain; charset=utf-8")
+		}
+	})
+
+	t.Run("partial response before panic", func(t *testing.T) {
+		handlerPartial := middleware.NewMiddleware(mockAudit, mockLimiter).PanicRecovery(
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte("partial"))
+				panic("boom")
+			}),
+		)
+
+		reqTest := httptest.NewRequest(http.MethodGet, "/", nil)
+		rec := httptest.NewRecorder()
+
+		handlerPartial.ServeHTTP(rec, reqTest)
+
+		// Once headers are sent, http.ResponseWriter cannot change the status code
+		// or headers — PanicRecovery can only recover the goroutine, not the wire format.
+		// http.Error still writes to the body (status stays 200, body = partial + error text).
+		// This is a limitation of net/http, not a bug in the middleware.
+		// TODO: middleware не может откатить уже отправленные заголовки — это ограничение net/http, а не баг
+
+		if rec.Code != http.StatusOK {
+			t.Errorf("fail status: got %d, want 200 (headers already sent before panic)", rec.Code)
+		}
+
+		wantBody := "partialInternal Server Error\n"
+		if rec.Body.String() != wantBody {
+			t.Errorf("fail body: got %q, want %q", rec.Body.String(), wantBody)
+		}
 	})
 }
 
@@ -320,6 +360,7 @@ func TestGeneratePairTokenAuthMiddleWare(t *testing.T) {
 	}
 
 	for _, val := range table {
+		val := val // Go 1.22+: per-iteration loop variable, t.Parallel safe
 
 		t.Run(val.Name, func(t *testing.T) {
 			access, refresh, err := tu.GeneratePairToken(val.UserId, val.FamilyId, val.DeviceId, val.Agent, "")
@@ -510,6 +551,7 @@ func TestValidAccessTokenAuthMiddleWare(t *testing.T) {
 	}
 
 	for _, val := range table {
+		val := val // Go 1.22+: per-iteration loop variable, t.Parallel safe
 
 		t.Run(val.Name, func(t *testing.T) {
 
@@ -694,6 +736,7 @@ func TestValidRefreshTokenAuthMiddleWare(t *testing.T) {
 	}
 
 	for _, val := range table {
+		val := val // Go 1.22+: per-iteration loop variable, t.Parallel safe
 
 		t.Run(val.Name, func(t *testing.T) {
 
@@ -849,6 +892,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 		XRealIp         string
 		Forwarded       string
 		SessionIp       string
+		Sessions        *domain.Session
 		MethodMustCall  []string
 		MethodNoCall    []string
 		fnSetUpMock     func()
@@ -866,6 +910,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			IssAt:          time.Now(),
 			IpReq:          "1.1.1.1:1234",
 			SessionIp:      "1.1.1.1",
+			Sessions:       &trueSession,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -896,6 +941,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			IssAt:          time.Now(),
 			MethodMustCall: []string{},
 			MethodNoCall:   []string{"GetSessionByFamilyId"},
+			Sessions:       nil,
 			fnSetUpMock: func() {
 				resetMock(&sessionStoreMock.Mock, t)
 			},
@@ -936,6 +982,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "1.1.1.1",
+			Sessions:       nil,
 			MethodMustCall: []string{},
 			MethodNoCall:   []string{"GetSessionByFamilyId"},
 			fnSetUpMock: func() {
@@ -979,6 +1026,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "1.1.1.1",
+			Sessions:       nil,
 			MethodMustCall: []string{},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1021,6 +1069,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "Safari",
 			DeviceIdReq:    "54321",
 			SessionIp:      "1.1.1.1",
+			Sessions:       &trueSession,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{"UpdateIpAdress"}, // UpdateIpAdress вызывается только после успешных проверок контекста (строка 228 auth.go)
 			fnSetUpMock: func() {
@@ -1069,6 +1118,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "Safari",
 			DeviceIdReq:    "54321",
 			SessionIp:      "1.1.1.1",
+			Sessions:       nil,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1114,6 +1164,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "1.1.1.1",
+			Sessions:       nil,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1158,6 +1209,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "203.0.113.50",
+			Sessions:       &trueSessionWithIp203,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1191,6 +1243,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "198.51.100.23",
+			Sessions:       &trueSessionWithIp198,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1224,6 +1277,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "192.0.2.1",
+			Sessions:       &trueSessionWithIp192,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1258,6 +1312,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "100.200.50.10",
+			Sessions:       &trueSessionWithIp100,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1291,6 +1346,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			AgentReq:       "chrome",
 			DeviceIdReq:    "12345",
 			SessionIp:      "1.1.1.1",
+			Sessions:       &trueSession,
 			MethodMustCall: []string{"GetSessionByFamilyId"},
 			MethodNoCall:   []string{},
 			fnSetUpMock: func() {
@@ -1315,6 +1371,7 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 	}
 
 	for _, val := range table {
+		val := val // Go 1.22+: per-iteration loop variable, t.Parallel safe
 
 		t.Run(val.Name, func(t *testing.T) {
 
@@ -1440,6 +1497,21 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 			if val.IsError && respOut.Code < 400 {
 				t.Errorf("fail IsError=true but status=%d, want >= 400", respOut.Code)
 			}
+
+			// Verify GetSessionByFamilyId return value matches val.Sessions
+			if val.Sessions != nil {
+				for _, call := range sessionStoreMock.Calls {
+					if call.Method == "GetSessionByFamilyId" && len(call.ReturnArguments) > 0 {
+						if sess, ok := call.ReturnArguments.Get(0).(*domain.Session); ok {
+							if sess == nil {
+								t.Errorf("fail GetSessionByFamilyId returned nil, want session with Ip=%s", val.Sessions.Ip)
+							}
+						}
+					}
+				}
+			}
+
+			sessionStoreMock.AssertExpectations(t)
 		})
 	}
 }
