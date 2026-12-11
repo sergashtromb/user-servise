@@ -123,6 +123,7 @@ func TestLoggerMiddlewareTest(t *testing.T) {
 		"Referer",
 		"Host",
 		"UserAgent",
+		"ContentType",
 	}
 
 	fieldsForCheckOut := []string{
@@ -164,6 +165,7 @@ func TestLoggerMiddlewareTest(t *testing.T) {
 				"Referer":       "",
 				"Host":          "5.5.5.5",
 				"UserAgent":     "Chrome 1.0",
+				"ContentType":   "",
 			},
 			resultOut: map[string]string{
 				"ContentLenght": strconv.Itoa(len([]byte("test"))),
@@ -187,6 +189,7 @@ func TestLoggerMiddlewareTest(t *testing.T) {
 				"Referer":       "",
 				"Host":          "5.5.5.5",
 				"UserAgent":     "Safari 1.0",
+				"ContentType":   "",
 			},
 			resultOut: map[string]string{
 				"ContentLenght": "0",
@@ -210,6 +213,7 @@ func TestLoggerMiddlewareTest(t *testing.T) {
 				"Referer":       "",
 				"Host":          "5.5.5.5",
 				"UserAgent":     "Mozila 1.0",
+				"ContentType":   "",
 			},
 		},
 	}
@@ -231,7 +235,7 @@ func TestLoggerMiddlewareTest(t *testing.T) {
 			testReq.Pattern = tt.resultIn["Pattern"]
 			testReq.Host = tt.resultIn["Host"]
 			testReq.Header.Set("Referer", tt.resultIn["Referer"])
-			testReq.Header.Set("UserAgent", tt.resultIn["UserAgent"])
+			testReq.Header.Set("User-Agent", tt.resultIn["UserAgent"])
 
 			rec := httptest.NewRecorder()
 

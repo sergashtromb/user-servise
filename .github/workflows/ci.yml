@@ -197,7 +197,8 @@ jobs:
           echo "| Файл | Функция | Покрытие |" >> $GITHUB_STEP_SUMMARY
           echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
 
-          UNCOVERED=$(go tool cover -func=./coverage/total-coverage.out | awk '$3 == "0.0%" {print "|" $1 "| `" $2 "` | " $3 "|"}')
+          # sub(/:.*/, "", $1) удаляет всё после двоеточия в первом столбце (номера строк)
+          UNCOVERED=$(go tool cover -func=./coverage/total-coverage.out | awk '$3 == "0.0%" {sub(/:.*/, "", $1); print "| `" $1 "` | `" $2 "` | " $3 "|"}')
 
           if [ -z "$UNCOVERED" ]; then
             echo "| 🎉 Отлично! | Нет функций с нулевым покрытием | 100% |" >> $GITHUB_STEP_SUMMARY
