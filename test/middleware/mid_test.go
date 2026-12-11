@@ -783,11 +783,11 @@ func TestAuthMiddlewareCheckUp(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	handler := UMiddleware.TraceControl(handlerF)
-	handler = authMiddl.CheckInboxAccessToken(handler)
+	handler := authMiddl.CheckInboxAccessToken(handlerF)
 	handler = authMiddl.GetImpotantParams(handler)
-	handler = UMiddleware.Logger(handler)
 	handler = UMiddleware.PanicRecovery(handler)
+	handler = UMiddleware.TraceControl(handler)
+	handler = UMiddleware.Logger(handler)
 	handler = UMiddleware.RateLimiterForIp(handler)
 
 	id1 := uuid.NewV7()

@@ -1,0 +1,128 @@
+name: PR CI (Incremental Analysis)
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  checks: write
+  pull-requests: write
+  contents: read
+
+jobs:
+  # 1. ТЕСТЫ (Те же самые, чтобы убедиться, что ничего не сломано)
+  test-pr:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - name: grpc-interception
+            path: ./test/grpc/interception/...
+          - name: grpc-handler
+            path: ./test/grpc/handler/...
+          - name: handler
+            path: ./test/handler/...
+          - name: middleware
+            path: ./test/middleware/...
+          - name: integrations
+            path: ./test/integrations/...
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: user-service
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    
+    env:
+      DB_USER: test
+      DB_PASS: test
+      DB_PORT: 5432
+      DB_NAME: user-service
+      DB_HOST: localhost
+      DB_MAX_CONN: "15"
+      DB_MIN_CONN: "3"
+      RD_HOST: localhost
+      RD_PORT: 6379
+      RD_PASS: ''
+      RD_DB_NUM: "0"
+      TK_ACCESS: ${{ secrets.TK_ACCESS }}
+      TK_REFRESH: ${{ secrets.TK_REFRESH }}
+      LOG_LEVEL: debug
+    
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Важно! Нужно для сравнения веток в линтере
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+      - name: Download dependencies
+        run: go mod download
+      - name: Install test tools
+        run: go install gotest.tools/gotestsum@v1.13.0
+      - name: Run migrations
+        run: go run ./cmd/migrate
+      - name: Run tests (JUnit)
+        env:
+          GORACE: "halt_on_error=1"
+        run: |
+          gotestsum --junitfile junit.xml -- -race -count=1 ${{ matrix.suite.path }}
+      - name: Publish Test Report
+        uses: dorny/test-reporter@v1
+        if: always()
+        with:
+          name: PR Tests (${{ matrix.suite.name }})
+          path: junit.xml
+          reporter: java-junit
+          fail-on-error: true # В PR лучше валить пайплайн, если тесты упали
+
+  # 2. ИНКРЕМЕНТАЛЬНЫЙ АНАЛИЗ КОДА
+  incremental-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # ОБЯЗАТЕЛЬНО для работы --new-from-rev
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+
+      - name: Install golangci-lint
+        run: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.61.0
+
+      - name: Run Incremental Linters (dupl, unused)
+        run: |
+          echo "### 🕵️ Анализ только нового кода (Diff)" >> $GITHUB_STEP_SUMMARY
+          echo "Проверяются только строки, добавленные в этом PR. Старый код игнорируется." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          # Флаг --new-from-rev=origin/main говорит линтеру: 
+          # "Показывай ошибки ТОЛЬКО в тех строках, которых нет в ветке main"
+          golangci-lint run \
+            --disable-all \
+            --enable unused,dupl \
+            --new-from-rev=origin/${{ github.base_ref }} \
+            --out-format=github-actions \
+            ./... || true
