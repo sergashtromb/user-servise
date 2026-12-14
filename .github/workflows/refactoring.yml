@@ -36,17 +36,16 @@ jobs:
           REPORT=refactoring-report.md
           FILTER='cmd/|[Mm]ock|\.pb\.go|/proto/'
 
-          # Выводит строки вида "dir<TAB>path<TAB>line<TAB>описание" иерархией по папкам
+          # Выводит строки "dir<TAB>path<TAB>line<TAB>desc" иерархией по папкам
           emit_grouped() {
-            sort -t$'\t' -k1,1 -k2,2 -k3,3n \
-            | prev_dir="" while IFS=$'\t' read -r dir path line desc; do
-                if [ "$dir" != "$prev_dir" ]; then
-                  echo "" >> "$REPORT"
-                  echo "#### 📁 \`$dir\`" >> "$REPORT"
-                  prev_dir="$dir"
-                fi
-                echo "- \`$path:$line\` — \`$desc\`" >> "$REPORT"
-              done
+            sort -t$'\t' -k1,1 -k2,2 -k3,3n | awk -F'\t' -v out="$REPORT" '
+              $1 != dir {
+                dir = $1
+                print "" >> out
+                print "#### 📁 `" $1 "`" >> out
+              }
+              { print "- `" $2 ":" $3 "` — `" $4 "`" >> out }
+            '
           }
 
           # Добавляет к строке "path<TAB>line<TAB>desc" колонку с папкой
@@ -121,57 +120,3 @@ jobs:
 
           echo "---" >> "$REPORT"
           echo "_Issue перезаписывается целиком при каждом запуске. Если во всех разделах 🎉 — issue закроется автоматически._" >> "$REPORT"
-
-      - name: Create or Update Refactoring Issue
-        uses: actions/github-script@v7
-        env:
-          HAS_DEADCODE: ${{ env.HAS_DEADCODE }}
-          HAS_UNUSED: ${{ env.HAS_UNUSED }}
-          HAS_DUPL: ${{ env.HAS_DUPL }}
-        with:
-          script: |
-            const fs = require('fs');
-            const title = '[Refactoring] Cleanup Tracker';
-            const label = 'refactoring';
-
-            let body = fs.readFileSync('refactoring-report.md', 'utf8');
-            // GitHub не принимает тело issue длиннее 65536 символов — обрезаем с запасом
-            const MAX = 60000;
-            if (body.length > MAX) {
-              body = body.slice(0, MAX) +
-                '\n\n_⚠️ Отчёт обрезан: превышен лимит размера issue. Полный список смотрите в логе workflow._';
-            }
-
-            const hasProblems =
-              process.env.HAS_DEADCODE === 'true' ||
-              process.env.HAS_UNUSED === 'true' ||
-              process.env.HAS_DUPL === 'true';
-            const newState = hasProblems ? 'open' : 'closed';
-
-            const { data: issues } = await github.rest.issues.listForRepo({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: 'all',
-              labels: label,
-            });
-            const existing = issues.find(i => i.title === title);
-
-            if (existing) {
-              await github.rest.issues.update({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: existing.number,
-                body: body,
-                state: newState,
-              });
-              core.info(`Issue #${existing.number} обновлён, статус: ${newState}`);
-            } else if (newState === 'open') {
-              await github.rest.issues.create({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                title: title,
-                body: body,
-                labels: [label],
-              });
-              core.info('Создан новый issue');
-            }
