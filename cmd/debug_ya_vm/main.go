@@ -193,16 +193,8 @@ runcmd:
 	}
 
 	if ip != "" {
-		integrationEnv := fmt.Sprintf(`DB_HOST=%s
-										DB_PORT=%s
-										DB_USER=%s
-										DB_PASS=%s
-										DB_NAME=%s
-										RD_HOST=%s
-										RD_PORT=%s
-										RD_PASS=
-										RD_DB_NUM=0
-										`, ip, cfg.DBPort, cfg.DBUser, cfg.DBPassword, cfg.DBName, ip, cfg.RedisPort)
+		integrationEnv := fmt.Sprintf("DB_HOST=%s\nDB_PORT=%s\nDB_USER=%s\nDB_PASS=%s\nDB_NAME=%s\nRD_HOST=%s\nRD_PORT=%s\nRD_PASS=\nRD_DB_NUM=0\n",
+			ip, cfg.DBPort, cfg.DBUser, cfg.DBPassword, cfg.DBName, ip, cfg.RedisPort)
 
 		if err := os.WriteFile(".env.integration", []byte(integrationEnv), 0644); err != nil {
 			fmt.Printf("⚠️ Не удалось записать .env.integration: %v\n", err)
@@ -210,7 +202,7 @@ runcmd:
 			fmt.Println("📄 Создан файл .env.integration для отладки в VS Code.")
 
 			// Ждем до 3 минут, пока облако установит Docker и поднимет Postgres
-			if err := waitForPort(ip, cfg.DBPort, 3*time.Minute); err != nil {
+			if err := waitForPort(ip, cfg.DBPort, 2*time.Minute); err != nil {
 				log.Fatalf("❌ База данных так и не запустилась: %v", err)
 			}
 

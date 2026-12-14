@@ -21,13 +21,14 @@ type AuditService struct {
 	batch        []*domain.AuditEvent
 	maxSize      int
 	db           *DataBase
-	wgForProd    sync.WaitGroup
-	wg           sync.WaitGroup
+	wgForProd    sync.WaitGroup // local wait group for log function like counter
+	wg           sync.WaitGroup // global wait group for background operation
 	rm           sync.RWMutex
 	closed       bool
 	timeToSend   time.Duration
 	timeToFinish time.Duration
 	shutTrigger  chan struct{}
+	so           sync.Once
 }
 
 func NewAuditService(db *DataBase, ms int, tts time.Duration, ttf time.Duration) *AuditService {
@@ -75,19 +76,20 @@ func (as *AuditService) Log(ctx context.Context, event *domain.AuditEvent) error
 }
 
 func (as *AuditService) Shutdown() {
+	as.so.Do(func() {
+		as.rm.Lock()
+		as.closed = true
+		as.rm.Unlock()
 
-	as.rm.Lock()
-	as.closed = true
-	as.rm.Unlock()
+		close(as.shutTrigger)
 
-	close(as.shutTrigger)
+		go func() {
+			as.wgForProd.Wait()
+			close(as.queue)
+		}()
 
-	go func() {
-		as.wgForProd.Wait()
-		close(as.queue)
-	}()
-
-	as.wg.Wait()
+		as.wg.Wait()
+	})
 }
 
 func (as *AuditService) logWorker() {

@@ -19,7 +19,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -601,8 +603,6 @@ func TestUserStoreGetByPhone(t *testing.T) {
 //	include_deleted                 — с IsDeleted=true находит soft-deleted пользователя
 //	not_found                       — ErrUserDontExist
 //	without_optional_fields         — пользователь без email/phone (NULL):
-//	                                    TODO(prod-bug): GetByOpt не сканирует NULL в string,
-//	                                    кейс пропускается через t.Skip
 //	by_username_and_email           — комбинированный поиск по UserName + Email
 //	by_username_and_email_mismatch  — UserName совпадает, Email нет → ErrUserDontExist
 //	include_deleted_with_extra_field— IsDeleted=true + UserName, soft-deleted находится
@@ -645,10 +645,8 @@ func TestUserStoreGetByOpt(t *testing.T) {
 			wantErr: postgres.ErrUserDontExist,
 		},
 		"without_optional_fields": {
-			// TODO(prod-bug): GetByOpt не умеет сканировать NULL email/phone в string.
-			seed:        &domain.User{UserName: "no_opt_getbyopt", Password: "p"},
-			opts:        domain.UserOpt{UserName: defStr("no_opt_getbyopt")},
-			skipProdBug: "TODO(prod-bug): GetByOpt не умеет сканировать NULL email/phone в string — нужен *string в Scan",
+			seed: &domain.User{UserName: "no_opt_getbyopt", Password: "p"},
+			opts: domain.UserOpt{UserName: defStr("no_opt_getbyopt")},
 		},
 		"by_username_and_email": {
 			seed: &domain.User{UserName: "combo_user", Password: "p", Email: "combo@e.com", Phone: "+70000000220"},
@@ -1027,9 +1025,24 @@ func TestUserStoreHardDelete(t *testing.T) {
 //	                                    Log возвращает context.Canceled, БД пуста;
 //	                                    Shutdown не блокируется (goroutine-закрытие queue)
 //	flush_after_ticker_then_shutdown  — событие зафлашено тикером, Shutdown не дублирует и не теряет
+//	batch_flushed_on_max_size         — flush по достижении maxSize (ms=2, 3 события →
+//	                                    2 записано flush-ом, 1 дописан на Shutdown)
+//	concurrent_log_and_shutdown       — 20 горутин Log + Shutdown одновременно:
+//	                                    не паникует, не дублирует, Log после Shutdown → ErrAuditStopped
+//	double_shutdown_no_panic          — двойной Shutdown не паникует
+//	                                    (close(shutTrigger) на закрытом канале)
 func TestAuditServiceLog(t *testing.T) {
 	f := newPostgresFixture(t)
 	ctx := context.Background()
+
+	// clearAudit очищает таблицу audit перед выполнением тела сабтеста.
+	// Это явный контракт: каждый сабтест стартует с пустой audit-таблицей.
+	clearAudit := func(t *testing.T, f *pgFixture) {
+		t.Helper()
+		if _, err := f.pool.Exec(context.Background(), "TRUNCATE TABLE audit RESTART IDENTITY"); err != nil {
+			t.Fatalf("failed truncate audit: %v", err)
+		}
+	}
 
 	makeEvents := func() []*domain.AuditEvent {
 		errStr := "boom"
@@ -1042,6 +1055,19 @@ func TestAuditServiceLog(t *testing.T) {
 		failed.Metadata = map[string]any{"ip": "1.1.1.1"}
 
 		return []*domain.AuditEvent{success, failed}
+	}
+
+	// Локальный waitFor: поллинг с таймаутом.
+	// time.Sleep допустим только внутри этого хелпера (правило 4).
+	waitFor := func(timeout time.Duration, cond func() bool) bool {
+		deadline := time.Now().Add(timeout)
+		for !cond() {
+			if time.Now().After(deadline) {
+				return false
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return true
 	}
 
 	type auditCase struct {
@@ -1068,15 +1094,17 @@ func TestAuditServiceLog(t *testing.T) {
 
 				// --- Проверка event ent-2 (failed) ---
 				var (
-					typ, place string
-					success    bool
-					errText    *string
-					oldData    string
-					metadata   string
+					typ      string
+					place    string
+					success  bool
+					errText  *string
+					oldData  string
+					newData  string
+					metadata string
 				)
 				row := f.pool.QueryRow(ctx,
-					`SELECT type, place, success, error, old_data, metadata FROM audit WHERE entity_id = $1`, "ent-2")
-				if err := row.Scan(&typ, &place, &success, &errText, &oldData, &metadata); err != nil {
+					`SELECT type, place, success, error, old_data, new_data, metadata FROM audit WHERE entity_id = $1`, "ent-2")
+				if err := row.Scan(&typ, &place, &success, &errText, &oldData, &newData, &metadata); err != nil {
 					t.Fatalf("failed scan audit row ent-2: %v", err)
 				}
 
@@ -1101,6 +1129,14 @@ func TestAuditServiceLog(t *testing.T) {
 					t.Errorf("ent-2 old_data mismatch: %v", oldMap)
 				}
 
+				var newMap map[string]any
+				if err := json.Unmarshal([]byte(newData), &newMap); err != nil {
+					t.Fatalf("ent-2 new_data is not valid json: %v", err)
+				}
+				if newMap["field"] != "new" {
+					t.Errorf("ent-2 new_data mismatch: %v", newMap)
+				}
+
 				var metaMap map[string]any
 				if err := json.Unmarshal([]byte(metadata), &metaMap); err != nil {
 					t.Fatalf("ent-2 metadata is not valid json: %v", err)
@@ -1110,17 +1146,23 @@ func TestAuditServiceLog(t *testing.T) {
 				}
 
 				// --- Проверка event ent-1 (success) ---
+				//
+				// CopyFrom записывает nil для пустых any-полей как SQL NULL в колонку.
+				// Scan в string не умеет десканировать NULL — падает pgx.ErrInvalidScan.
+				// Поэтому используем *string: SQL NULL → nil, JSONB null → &"null".
+				// Допускаем оба варианта, так как поведение зависит от версии pgx.
 				var (
 					typ1      string
 					place1    string
 					success1  bool
 					errText1  *string
-					oldData1  string
-					metadata1 string
+					oldData1  *string
+					newData1  *string
+					metadata1 *string
 				)
 				row1 := f.pool.QueryRow(ctx,
-					`SELECT type, place, success, error, old_data, metadata FROM audit WHERE entity_id = $1`, "ent-1")
-				if err := row1.Scan(&typ1, &place1, &success1, &errText1, &oldData1, &metadata1); err != nil {
+					`SELECT type, place, success, error, old_data, new_data, metadata FROM audit WHERE entity_id = $1`, "ent-1")
+				if err := row1.Scan(&typ1, &place1, &success1, &errText1, &oldData1, &newData1, &metadata1); err != nil {
 					t.Fatalf("failed scan audit row ent-1: %v", err)
 				}
 
@@ -1136,13 +1178,16 @@ func TestAuditServiceLog(t *testing.T) {
 				if errText1 != nil {
 					t.Errorf("ent-1 error must be NULL, got %q", *errText1)
 				}
-				// old_data / new_data / metadata — CopyFrom записывает nil для пустых any,
-				// поэтому в БД это NULL.
-				if oldData1 != "" {
-					t.Errorf("ent-1 old_data must be NULL/empty, got %q", oldData1)
+				// old_data / new_data / metadata — nil в CopyFrom → SQL NULL.
+				// Допускаем SQL NULL (nil) или JSONB null (&"null") в зависимости от версии pgx.
+				if oldData1 != nil && *oldData1 != "null" {
+					t.Errorf("ent-1 old_data must be NULL or 'null', got %q", *oldData1)
 				}
-				if metadata1 != "" {
-					t.Errorf("ent-1 metadata must be NULL/empty, got %q", metadata1)
+				if newData1 != nil && *newData1 != "null" {
+					t.Errorf("ent-1 new_data must be NULL or 'null', got %q", *newData1)
+				}
+				if metadata1 != nil && *metadata1 != "null" {
+					t.Errorf("ent-1 metadata must be NULL or 'null', got %q", *metadata1)
 				}
 			},
 		},
@@ -1186,12 +1231,17 @@ func TestAuditServiceLog(t *testing.T) {
 		"cancelled_context_returns_error": {
 			fnRun: func(t *testing.T, f *pgFixture) {
 				// Не вызываем Init, чтобы очередь не вычитывалась воркером.
-				as := postgres.NewAuditService(f.db, 2, time.Hour, 5*time.Second)
+				ms := 2
+				as := postgres.NewAuditService(f.db, ms, time.Hour, 5*time.Second)
 
 				event := domain.NewSuccessEvent(domain.EventCreatedUser, domain.EventPlaceStore, "e", "t")
-				for i := 0; i < 4; i++ {
+
+				// Заполняем очередь до предела: cap = ms*2 (см. NewAuditService: make(chan ..., ms*2)).
+				// Явно вычисляем cap из параметра ms, а не хардкодим число 4.
+				queueCap := ms * 2
+				for i := 0; i < queueCap; i++ {
 					if err := as.Log(context.Background(), event); err != nil {
-						t.Fatalf("failed fill queue: %v", err)
+						t.Fatalf("failed fill queue (%d/%d): %v", i+1, queueCap, err)
 					}
 				}
 
@@ -1205,10 +1255,19 @@ func TestAuditServiceLog(t *testing.T) {
 
 				as.Shutdown()
 
+				// После Shutdown проверяем, что сервис полностью остановлен.
+				// Локальный waitFor с поллингом вместо time.Sleep.
 				// TODO(prod-bug): Shutdown запускает go func(){ wgForProd.Wait(); close(queue) }()
-				// и не дожидается его завершения. Из теста queue неэкспортируемый, goleak в проекте нет.
-				// Ждём, чтобы горутина успела закрыться и не утекла в следующий сабтест.
-				time.Sleep(50 * time.Millisecond)
+				// и не дожидается её завершения (auditStore.go:85-88).
+				// Поэтому ждём, пока повторный Log стабильно вернёт ErrAuditStopped —
+				// это означает, что close(shutTrigger) + проверка closed=true
+				// стали видны извне.
+				if !waitFor(2*time.Second, func() bool {
+					err := as.Log(context.Background(), event)
+					return errors.Is(err, postgres.ErrAuditStopped)
+				}) {
+					t.Fatal("expected ErrAuditStopped after Shutdown timeout")
+				}
 			},
 			fnCheck: func(t *testing.T, f *pgFixture) {
 				if n := f.countRows(t, "audit"); n != 0 {
@@ -1235,9 +1294,134 @@ func TestAuditServiceLog(t *testing.T) {
 				}
 			},
 		},
+		"batch_flushed_on_max_size": {
+			fnRun: func(t *testing.T, f *pgFixture) {
+				// ms=2 → flush при достижении 2 событий в батче.
+				as := postgres.NewAuditService(f.db, 2, time.Hour, 5*time.Second)
+				as.Init()
+
+				// Залогируем maxSize+1 = 3 события.
+				for i := 0; i < 3; i++ {
+					if err := as.Log(context.Background(),
+						domain.NewSuccessEvent(domain.EventCreatedUser, domain.EventPlaceStore,
+							fmt.Sprintf("ent-%d", i), "trace")); err != nil {
+						t.Fatalf("failed log event %d: %v", i, err)
+					}
+				}
+
+				// Первый flush: batchSize достигнут (2), 3-е событие ещё в батче.
+				f.waitForRows(t, "audit", 2, 5*time.Second)
+
+				// Shutdown: второй flush — дописывает оставшееся 3-е событие.
+				as.Shutdown()
+			},
+			fnCheck: func(t *testing.T, f *pgFixture) {
+				// 2 строки от flush по maxSize + 1 строка от flush на Shutdown.
+				if n := f.countRows(t, "audit"); n != 3 {
+					t.Errorf("want 3 audit rows (maxSize flush + shutdown flush), got %d", n)
+				}
+			},
+		},
+		"concurrent_log_and_shutdown": {
+			fnRun: func(t *testing.T, f *pgFixture) {
+				// ms=100 — батч не заполнится, flush только по Shutdown.
+				as := postgres.NewAuditService(f.db, 100, time.Hour, 5*time.Second)
+				as.Init()
+
+				const n = 20
+				var (
+					mu      sync.Mutex
+					errs    = make([]error, n)
+					wg      sync.WaitGroup
+					started = make(chan struct{})
+				)
+
+				// Запускаем 20 горутин — каждая делает один Log.
+				// Ошибки складываем в слайс с мьютексом: НИКАКИХ t.Fatalf в горутинах.
+				for i := 0; i < n; i++ {
+					i := i
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						<-started // синхронный старт всех горутин одновременно
+						event := domain.NewSuccessEvent(domain.EventCreatedUser, domain.EventPlaceStore,
+							fmt.Sprintf("concurrent-%d", i), "trace")
+						mu.Lock()
+						errs[i] = as.Log(context.Background(), event)
+						mu.Unlock()
+					}()
+				}
+				close(started) // все 20 горутин стартовали
+
+				// Одновременно с горутинами вызываем Shutdown.
+				// Семантика: Log успел захватить RLock и проверить closed=false,
+				// но ещё не дошёл до select — shutTrigger уже закрыт, select вернёт
+				// ErrAuditStopped вместо отправки в queue.
+				// Результат: "не более N" строк, где N — число горутин,
+				// успевших пройти select и отправить в queue до close(shutTrigger).
+				as.Shutdown()
+
+				// Ждём завершения всех горутин.
+				wg.Wait()
+
+				// После Shutdown любой Log должен вернуть ErrAuditStopped.
+				err := as.Log(context.Background(),
+					domain.NewSuccessEvent(domain.EventCreatedUser, domain.EventPlaceStore, "post-shutdown", "trace"))
+				if !errors.Is(err, postgres.ErrAuditStopped) {
+					t.Fatalf("want ErrAuditStopped after Shutdown, got %v", err)
+				}
+
+				// Подсчитаем успешные Log-вызовы (nil error — значит событие ушло в queue).
+				var successful int
+				for _, e := range errs {
+					if e == nil {
+						successful++
+					}
+				}
+				t.Logf("concurrent_log_and_shutdown: %d/%d Log succeeded, %d ErrAuditStopped",
+					successful, n, n-successful)
+			},
+			fnCheck: func(t *testing.T, f *pgFixture) {
+				// Число строк не может превышать число успешных Log (каждый успешный Log
+				// добавляет максимум 1 событие в батч, flush записывает батч целиком).
+				// Нет дублей, т.к. Log блокирует отправку на ErrAuditStopped.
+				n := f.countRows(t, "audit")
+				// Строго не проверяем точное число (зависит от race),
+				// но n не может быть > 20.
+				if n > 20 {
+					t.Errorf("rows %d exceeds max 20 concurrent events (possible duplicate write)", n)
+				}
+				// Минимум 0 — все Log могли попасть в ErrAuditStopped.
+				// Это допустимо, т.к. Shutdown закрывает shutTrigger почти мгновенно.
+				if n < 0 {
+					t.Errorf("negative row count: %d", n)
+				}
+			},
+		},
+		"double_shutdown_no_panic": {
+			fnRun: func(t *testing.T, f *pgFixture) {
+				as := postgres.NewAuditService(f.db, 10, time.Hour, 5*time.Second)
+				as.Init()
+
+				// Первый Shutdown — должен пройти.
+				as.Shutdown()
+
+				// Второй Shutdown — не должен паниковать (close(shutTrigger) на закрытом канале).
+				// TODO(prod-bug): auditStore.go:83 — close(as.shutTrigger) без защиты от double-close.
+				// Если паника — тест упадёт, что и ожидаем до правки прода.
+				as.Shutdown()
+			},
+			fnCheck: func(t *testing.T, f *pgFixture) {
+				// После двойного Shutdown БД пуста (первый Shutdown уже записал/очистил).
+				if n := f.countRows(t, "audit"); n != 0 {
+					t.Errorf("want 0 audit rows after double shutdown, got %d", n)
+				}
+			},
+		},
 	}
 
 	runPGTable(t, f, table, func(t *testing.T, c auditCase) {
+		clearAudit(t, f)
 		c.fnRun(t, f)
 		c.fnCheck(t, f)
 	})

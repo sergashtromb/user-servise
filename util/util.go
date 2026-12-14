@@ -9,19 +9,13 @@ import (
 )
 
 func LoadEnvFile() {
-
-	path, err := loadFromPar()
-	if err != nil {
-
+	// Сначала пытаемся загрузить стандартный .env
+	if err := godotenv.Load(".env"); err != nil {
+		// Если нет, загружаем .env.integration (для облачной БД)
 		if err := godotenv.Load(".env.integration"); err != nil {
-			log.Println("Предупреждение: файлы .env и .env.integration не найдены")
-		} else {
-			log.Println("Загружены переменные из .env.integration (Облачная БД)")
+			log.Println("⚠️ Файлы .env или .env.integration не найдены")
 		}
-
 	}
-
-	godotenv.Load(path)
 }
 
 func loadFromPar() (string, error) {

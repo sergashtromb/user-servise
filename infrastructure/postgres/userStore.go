@@ -283,16 +283,27 @@ func (us *UserStore) GetByOpt(ctx context.Context, userOpt *domain.UserOpt) (*do
 
 	pool := us.db.GetPool()
 
+	var refEmail *string
+	var refPhone *string
+
 	var user domain.User
 	err = pool.QueryRow(ctx, query, args...).Scan(
-		&user.Id, &user.UserName, &user.Password, &user.Email,
-		&user.Phone, &user.CreatedAt, &user.IsDeleted)
+		&user.Id, &user.UserName, &user.Password, &refEmail,
+		&refPhone, &user.CreatedAt, &user.IsDeleted)
 
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrUserDontExist.Clone()
 		}
 		return nil, err
+	}
+
+	if refEmail != nil {
+		user.Email = *refEmail
+	}
+
+	if refPhone != nil {
+		user.Phone = *refPhone
 	}
 
 	return &user, nil
