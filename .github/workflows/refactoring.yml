@@ -121,6 +121,11 @@ jobs:
           echo "---" >> "$REPORT"
           echo "_Issue перезаписывается целиком при каждом запуске. Если во всех разделах 🎉 — issue закроется автоматически._" >> "$REPORT"
 
+      - name: Ensure labels exist
+        run: |
+          gh label create "automated report" --color C5A5FF --description "Automated reports" --force || true
+          gh label create "refactoring" --color C5A5FF --description "Refactoring" --force || true
+
       - name: Create or update issue
         run: |
           REPORT=refactoring-report.md
@@ -132,7 +137,7 @@ jobs:
 
           if [ -n "$EXISTING" ]; then
             # Обновляем существующий issue
-            gh issue edit "$EXISTING" --title "$ISSUE_TITLE — ${{ github.sha }}" --body-file "$REPORT" --add-label "$LABELS"
+            gh issue edit "$EXISTING" --title "$ISSUE_TITLE — ${{ github.sha }}" --body-file "$REPORT"
             echo "Updated existing issue #$EXISTING"
           else
             # Создаём новый issue
