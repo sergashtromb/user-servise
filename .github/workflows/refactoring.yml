@@ -120,3 +120,12 @@ jobs:
 
           echo "---" >> "$REPORT"
           echo "_Issue перезаписывается целиком при каждом запуске. Если во всех разделах 🎉 — issue закроется автоматически._" >> "$REPORT"
+
+      - name: Create or update issue
+        uses: peter-evans/create-or-update-issue@v4
+        with:
+          title: '🧹 Отчёт по чистоте кода — ${{ github.sha }}'
+          body-file-name: refactoring-report.md
+          labels: |
+            automated report
+            refactoring
