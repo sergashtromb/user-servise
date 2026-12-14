@@ -2,14 +2,18 @@ name: Refactoring Tracker
 
 on:
   push:
-    branches: [main] # Запускается сразу после мержа PR в main
+    branches: [main] # запускается после мержа PR в main
   schedule:
-    - cron: '0 0 * * 1' # И раз в неделю для подстраховки
-  workflow_dispatch: # И вручную
+    - cron: '0 0 * * 1' # раз в неделю для подстраховки
+  workflow_dispatch: # вручную
 
 permissions:
   issues: write
   contents: read
+
+concurrency:
+  group: refactoring-tracker
+  cancel-in-progress: false
 
 jobs:
   analyze-and-track:
@@ -26,89 +30,148 @@ jobs:
           go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
           go install golang.org/x/tools/cmd/deadcode@v0.51.0
 
-      - name: Generate Report
-        id: report
+      - name: Generate report
         run: |
-          echo "REPORT<<EOF" >> $GITHUB_ENV
-          echo "## 🧹 Еженедельный отчет по чистоте кода" >> $GITHUB_ENV
-          echo "Этот Issue обновляется автоматически при изменениях в ветке \`main\`." >> $GITHUB_ENV
-          echo "" >> $GITHUB_ENV
-          
-          # --- 1. DEADCODE ---
-          DEADCODE=$(deadcode -test ./... 2>&1 | grep -vE '(cmd/|[Mm]ock|\.pb\.go|proto/)' || true)
-          echo "### 🪦 Мертвый код (Dead Code)" >> $GITHUB_ENV
-          if [ -z "$DEADCODE" ]; then
-            echo "🎉 Отлично! Неиспользуемого кода не найдено." >> $GITHUB_ENV
-          else
-            echo "| Файл | Строка | Функция |" >> $GITHUB_ENV
-            echo "|---|---|---|" >> $GITHUB_ENV
-            # Форматируем вывод в таблицу
-            echo "$DEADCODE" | sed -E 's#(.*):([0-9]+):[0-9]+: unreachable func: (.*)#| `\1` | \2 | `\3` |#' >> $GITHUB_ENV
-          fi
-          
-          echo "" >> $GITHUB_ENV
+          set -u
+          REPORT=refactoring-report.md
+          FILTER='cmd/|[Mm]ock|\.pb\.go|/proto/'
 
-          # --- 2. DUPL ---
-          # Запускаем линтер с выводом в JSON
-          DUPL_JSON=$(golangci-lint run --disable-all --enable dupl --out-format json --config /dev/null ./... 2>/dev/null || true)
-          
-          echo "### 🧬 Дублирование кода (Dupl)" >> $GITHUB_ENV
-          if [ -z "$DUPL_JSON" ] || [ "$DUPL_JSON" == "{}" ] || [ "$DUPL_JSON" == "null" ]; then
-            echo "🎉 Отлично! Дублей не найдено." >> $GITHUB_ENV
-          else
-            echo "| Файл | Строка | Текст дубля (фрагмент) |" >> $GITHUB_ENV
-            echo "|---|---|---|" >> $GITHUB_ENV
-            # Извлекаем данные с помощью jq. Заменяем переносы строк на пробелы и обрезаем до 80 символов
-            echo "$DUPL_JSON" | jq -r '.Issues[]? | "| `" + .Pos.Filename + "` | " + (.Pos.Line|tostring) + " | `" + (.Text | gsub("\\n"; " ") | .[0:80]) + "...` |"' >> $GITHUB_ENV
+          # Выводит строки вида "dir<TAB>path<TAB>line<TAB>описание" иерархией по папкам
+          emit_grouped() {
+            sort -t$'\t' -k1,1 -k2,2 -k3,3n \
+            | prev_dir="" while IFS=$'\t' read -r dir path line desc; do
+                if [ "$dir" != "$prev_dir" ]; then
+                  echo "" >> "$REPORT"
+                  echo "#### 📁 \`$dir\`" >> "$REPORT"
+                  prev_dir="$dir"
+                fi
+                echo "- \`$path:$line\` — \`$desc\`" >> "$REPORT"
+              done
+          }
+
+          # Добавляет к строке "path<TAB>line<TAB>desc" колонку с папкой
+          with_dirs() {
+            awk -F'\t' '{ dir=$1; sub(/\/[^/]*$/, "", dir); if (dir == $1) dir = "(корень репозитория)"; print dir "\t" $1 "\t" $2 "\t" $3 }'
+          }
+
+          {
+            echo "## 🧹 Отчёт по чистоте кода"
+            echo ""
+            echo "_Обновляется автоматически после мержа в \`main\`. Обновление: $(date -u '+%Y-%m-%d %H:%M') UTC · commit \`${GITHUB_SHA::7}\`_"
+            echo ""
+          } > "$REPORT"
+
+          # ---------- 1. Недостижимые функции (deadcode) ----------
+          if ! deadcode -test ./... > deadcode.raw 2> deadcode.err; then
+            {
+              echo "> ⚠️ \`deadcode\` завершился с ошибкой — часть кода могла не попасть в отчёт:"
+              sed 's/^/> /' deadcode.err | head -10
+              echo ""
+            } >> "$REPORT"
           fi
-          
-          echo "" >> $GITHUB_ENV
-          echo "---" >> $GITHUB_ENV
-          echo "*Отметьте галочкой исправленные пункты. Если все проблемы решены, Issue закроется автоматически при следующем запуске.*" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
+          grep -vE "$FILTER" deadcode.raw | sort -u > deadcode.txt || true
+
+          echo "### 🪦 Мёртвый код (deadcode)" >> "$REPORT"
+          echo "" >> "$REPORT"
+          if [ -s deadcode.txt ]; then
+            echo "HAS_DEADCODE=true" >> "$GITHUB_ENV"
+            echo "Найдено функций: **$(wc -l < deadcode.txt)**" >> "$REPORT"
+            echo "" >> "$REPORT"
+            sed -E 's#^(.*):([0-9]+):[0-9]+:[ ]*unreachable func:[ ]*(.*)$#\1\t\2\t\3#' deadcode.txt \
+              | with_dirs | emit_grouped >> "$REPORT"
+          else
+            echo "🎉 Неиспользуемых функций не найдено." >> "$REPORT"
+          fi
+          echo "" >> "$REPORT"
+
+          # ---------- 2. Неиспользуемое и дубликаты (golangci-lint) ----------
+          GL_JSON=$(golangci-lint run --disable-all --enable dupl,unused --out-format json --config /dev/null ./... 2>/dev/null || true)
+
+          echo "$GL_JSON" | jq -r '(.Issues // [])[] | select(.FromLinter == "unused") | [.Pos.Filename, (.Pos.Line | tostring), .Text] | @tsv' \
+            > unused.raw 2>/dev/null || true
+          grep -vE "$FILTER" unused.raw > unused.txt || true
+
+          echo "### 🗑 Неиспользуемое (unused: переменные, константы, типы, поля)" >> "$REPORT"
+          echo "" >> "$REPORT"
+          if [ -s unused.txt ]; then
+            echo "HAS_UNUSED=true" >> "$GITHUB_ENV"
+            echo "Найдено: **$(wc -l < unused.txt)**" >> "$REPORT"
+            echo "" >> "$REPORT"
+            with_dirs < unused.txt | emit_grouped >> "$REPORT"
+          else
+            echo "🎉 Неиспользуемых объявлений не найдено." >> "$REPORT"
+          fi
+          echo "" >> "$REPORT"
+
+          echo "$GL_JSON" | jq -r '(.Issues // [])[] | select(.FromLinter == "dupl") | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))] | @tsv' \
+            > dupl.raw 2>/dev/null || true
+          grep -vE "$FILTER" dupl.raw > dupl.txt || true
+
+          echo "### 🧬 Дублирование кода (dupl)" >> "$REPORT"
+          echo "" >> "$REPORT"
+          if [ -s dupl.txt ]; then
+            echo "HAS_DUPL=true" >> "$GITHUB_ENV"
+            echo "Найдено мест: **$(wc -l < dupl.txt)**" >> "$REPORT"
+            echo "" >> "$REPORT"
+            with_dirs < dupl.txt | emit_grouped >> "$REPORT"
+          else
+            echo "🎉 Дублей не найдено." >> "$REPORT"
+          fi
+          echo "" >> "$REPORT"
+
+          echo "---" >> "$REPORT"
+          echo "_Issue перезаписывается целиком при каждом запуске. Если во всех разделах 🎉 — issue закроется автоматически._" >> "$REPORT"
 
       - name: Create or Update Refactoring Issue
         uses: actions/github-script@v7
         env:
-          BODY: ${{ env.REPORT }}
+          HAS_DEADCODE: ${{ env.HAS_DEADCODE }}
+          HAS_UNUSED: ${{ env.HAS_UNUSED }}
+          HAS_DUPL: ${{ env.HAS_DUPL }}
         with:
           script: |
+            const fs = require('fs');
             const title = '[Refactoring] Cleanup Tracker';
             const label = 'refactoring';
-            const body = process.env.BODY;
-            
-            // Проверяем, остались ли проблемы (есть ли таблицы с ошибками)
-            const hasDeadCode = body.includes('| `') && body.includes('Мертвый код') && !body.includes('🎉 Отлично! Неиспользуемого кода не найдено.');
-            const hasDupl = body.includes('| `') && body.includes('Дублирование кода') && !body.includes('🎉 Отлично! Дублей не найдено.');
-            
-            // Если проблем нет, закрываем Issue. Если есть — открываем/оставляем открытым.
-            const newState = (hasDeadCode || hasDupl) ? 'open' : 'closed';
 
-            const issues = await github.rest.issues.listForRepo({
+            let body = fs.readFileSync('refactoring-report.md', 'utf8');
+            // GitHub не принимает тело issue длиннее 65536 символов — обрезаем с запасом
+            const MAX = 60000;
+            if (body.length > MAX) {
+              body = body.slice(0, MAX) +
+                '\n\n_⚠️ Отчёт обрезан: превышен лимит размера issue. Полный список смотрите в логе workflow._';
+            }
+
+            const hasProblems =
+              process.env.HAS_DEADCODE === 'true' ||
+              process.env.HAS_UNUSED === 'true' ||
+              process.env.HAS_DUPL === 'true';
+            const newState = hasProblems ? 'open' : 'closed';
+
+            const { data: issues } = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
               repo: context.repo.repo,
               state: 'all',
-              labels: label
+              labels: label,
             });
-            
-            const existing = issues.data.find(i => i.title === title);
-            
+            const existing = issues.find(i => i.title === title);
+
             if (existing) {
               await github.rest.issues.update({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: existing.number,
                 body: body,
-                state: newState
+                state: newState,
               });
-              core.info(`Обновлен Issue #${existing.number}, статус: ${newState}`);
+              core.info(`Issue #${existing.number} обновлён, статус: ${newState}`);
             } else if (newState === 'open') {
               await github.rest.issues.create({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 title: title,
                 body: body,
-                labels: [label]
+                labels: [label],
               });
-              core.info('Создан новый Issue');
+              core.info('Создан новый issue');
             }
