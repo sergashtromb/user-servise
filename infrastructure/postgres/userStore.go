@@ -36,15 +36,26 @@ func (us *UserStore) GetByID(ctx context.Context, id uuid.UUID) (*domain.User, e
 	}
 	defer rows.Close()
 
+	var refEmail *string
+	var refPhone *string
+
 	var user domain.User
 	if rows.Next() {
-		err = rows.Scan(&user.Id, &user.UserName, &user.Password, &user.Email, &user.Phone, &user.CreatedAt, &user.IsDeleted)
+		err = rows.Scan(&user.Id, &user.UserName, &user.Password, &refEmail, &refPhone, &user.CreatedAt, &user.IsDeleted)
 	} else {
 		return nil, ErrUserDontExist
 	}
 
 	if err != nil {
 		return nil, err
+	}
+
+	if refEmail != nil {
+		user.Email = *refEmail
+	}
+
+	if refPhone != nil {
+		user.Phone = *refPhone
 	}
 
 	return &user, nil
@@ -177,7 +188,6 @@ func (us *UserStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// TODO write universal get method with domain.UserOpt
 func (us *UserStore) GetByEmail(ctx context.Context, email string) (*domain.User, error) {
 
 	trEmail := strings.TrimSpace(email)

@@ -420,8 +420,6 @@ func TestUserStoreCreate(t *testing.T) {
 //
 //	correct_request             — вернуть пользователя, данные совпадают с подготовленными
 //	without_optional_fields     — пользователь без email/phone (NULL в БД):
-//	                                TODO(prod-bug): GetByID не сканирует NULL в string,
-//	                                кейс пропускается через t.Skip
 //	not_found                   — несуществующий id -> ErrUserDontExist
 func TestUserStoreGetByID(t *testing.T) {
 	f := newPostgresFixture(t)
@@ -440,11 +438,8 @@ func TestUserStoreGetByID(t *testing.T) {
 			targetID: func(id uuid.UUID) uuid.UUID { return id },
 		},
 		"without_optional_fields": {
-			// TODO(prod-bug): GetByID не умеет сканировать NULL email/phone в string.
-			// seedUser запишет NULL, а rows.Scan(&user.Email, &user.Phone) упадёт с pgx.ErrInvalidScan.
-			seed:        &domain.User{UserName: "no_opt", Password: "p"},
-			targetID:    func(id uuid.UUID) uuid.UUID { return id },
-			skipProdBug: "TODO(prod-bug): GetByID не умеет сканировать NULL email/phone в string — нужен *string в Scan",
+			seed:     &domain.User{UserName: "no_opt", Password: "p"},
+			targetID: func(id uuid.UUID) uuid.UUID { return id },
 		},
 		"not_found": {
 			targetID: func(uuid.UUID) uuid.UUID { return uuid.NewV7() },
