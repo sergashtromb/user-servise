@@ -1,6 +1,7 @@
 package util
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 
@@ -8,13 +9,13 @@ import (
 )
 
 func LoadEnvFile() {
-
-	path, err := loadFromPar()
-	if err != nil {
-		//log.Fatalf("Failed load env file %v\n", err)
+	// Сначала пытаемся загрузить стандартный .env
+	if err := godotenv.Load(".env"); err != nil {
+		// Если нет, загружаем .env.integration (для облачной БД)
+		if err := godotenv.Load(".env.integration"); err != nil {
+			log.Println("⚠️ Файлы .env или .env.integration не найдены")
+		}
 	}
-
-	godotenv.Load(path)
 }
 
 func loadFromPar() (string, error) {

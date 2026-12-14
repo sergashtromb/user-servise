@@ -2,14 +2,15 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Run Tests",
+            "name": "Debug Integration Tests",
             "type": "go",
             "request": "launch",
             "mode": "test",
-            "program": "${workspaceFolder}",
+            "program": "${workspaceFolder}/test/integrations", // <-- Указываем точный путь
+            "envFile": "${workspaceFolder}/.env.integration",
             "args": [
-                "-timeout",
-                "2m"
+                "-timeout", "5m",
+                "-v"
             ],
             "showLog": true
         }

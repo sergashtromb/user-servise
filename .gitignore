@@ -8,3 +8,6 @@ merged.go.md
 *.test.exe/*.exe
 .gigacode_vsc
 .gigacode_vsc/
+/scripts
+*.ps1
+*.env.integration
