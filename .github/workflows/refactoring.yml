@@ -5,7 +5,7 @@ on:
     branches: [main] # запускается после мержа PR в main
   schedule:
     - cron: '0 0 * * 1' # раз в неделю для подстраховки
-  workflow_dispatch: # вручную
+  workflow_dispatch: # запуск вручную
 
 permissions:
   issues: write
@@ -13,30 +13,34 @@ permissions:
 
 concurrency:
   group: refactoring-tracker
-  cancel-in-progress: false
+  cancel-in-progress: true # отменяем зависший прошлый запуск, если пришёл новый
 
 jobs:
   analyze-and-track:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
 
       - name: Install tools
         run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
-          go install golang.org/x/tools/cmd/deadcode@v0.51.0
+          go install https://github.com
+          go install golang.org/x/tools/cmd/deadcode@latest
 
       - name: Generate report
         run: |
-          set -u
-          REPORT=refactoring-report.md
+          set -euo pipefail
+
+          REPORT="refactoring-report.md"
           FILTER='cmd/|[Mm]ock|\.pb\.go|/proto/'
 
-          # Выводит строки "dir<TAB>path<TAB>line<TAB>desc" иерархией по папкам
+          # Выводит строки "dir<TAB>path<TAB>line<TAB>desc" с группировкой по папкам
           emit_grouped() {
             sort -t$'\t' -k1,1 -k2,2 -k3,3n | awk -F'\t' -v out="$REPORT" '
               $1 != dir {
@@ -44,13 +48,20 @@ jobs:
                 print "" >> out
                 print "#### 📁 `" $1 "`" >> out
               }
-              { print "- `" $2 ":" $3 "` — `" $4 "`" >> out }
+              {
+                print "- `" $2 ":" $3 "` — `" $4 "`" >> out
+              }
             '
           }
 
-          # Добавляет к строке "path<TAB>line<TAB>desc" колонку с папкой
+          # Добавляет к строке "path<TAB>line<TAB>desc" колонку с директорией
           with_dirs() {
-            awk -F'\t' '{ dir=$1; sub(/\/[^/]*$/, "", dir); if (dir == $1) dir = "(корень репозитория)"; print dir "\t" $1 "\t" $2 "\t" $3 }'
+            awk -F'\t' '{
+              dir=$1
+              sub(/\/[^/]*$/, "", dir)
+              if (dir == $1) dir = "(корень репозитория)"
+              print dir "\t" $1 "\t" $2 "\t" $3
+            }'
           }
 
           {
@@ -64,55 +75,88 @@ jobs:
           if ! deadcode -test ./... > deadcode.raw 2> deadcode.err; then
             {
               echo "> ⚠️ \`deadcode\` завершился с ошибкой — часть кода могла не попасть в отчёт:"
-              sed 's/^/> /' deadcode.err | head -10
+              sed 's/^/> /' deadcode.err | head -n 10
               echo ""
             } >> "$REPORT"
           fi
+
           grep -vE "$FILTER" deadcode.raw | sort -u > deadcode.txt || true
 
           echo "### 🪦 Мёртвый код (deadcode)" >> "$REPORT"
           echo "" >> "$REPORT"
+
+          HAS_ISSUES=false
+
           if [ -s deadcode.txt ]; then
-            echo "HAS_DEADCODE=true" >> "$GITHUB_ENV"
+            HAS_ISSUES=true
             echo "Найдено функций: **$(wc -l < deadcode.txt)**" >> "$REPORT"
             echo "" >> "$REPORT"
             sed -E 's#^(.*):([0-9]+):[0-9]+:[ ]*unreachable func:[ ]*(.*)$#\1\t\2\t\3#' deadcode.txt \
-              | with_dirs | emit_grouped >> "$REPORT"
+
+              | with_dirs | emit_grouped
           else
             echo "🎉 Неиспользуемых функций не найдено." >> "$REPORT"
           fi
           echo "" >> "$REPORT"
 
-          # ---------- 2. Неиспользуемое и дубликаты (golangci-lint) ----------
-          GL_JSON=$(golangci-lint run --disable-all --enable dupl,unused --out-format json --config /dev/null ./... 2>/dev/null || true)
+          # ---------- 2. Неиспользуемое и дубликаты (golangci-lint v2) ----------
+          GL_JSON=$(golangci-lint run \
+            --no-config \
+            --default=none \
+            --enable=dupl,unused \
+            --output.text.path=stderr \
+            --output.json.path=stdout \
+            ./... 2>golangci.err || true)
 
-          echo "$GL_JSON" | jq -r '(.Issues // [])[] | select(.FromLinter == "unused") | [.Pos.Filename, (.Pos.Line | tostring), .Text] | @tsv' \
-            > unused.raw 2>/dev/null || true
+          # Если golangci-lint вернул не JSON (например, ошибка сборки), фиксируем это в отчёте
+          if ! echo "$GL_JSON" | jq -e . >/dev/null 2>&1; then
+            {
+              echo "> ⚠️ \`golangci-lint\` завершился с ошибкой:"
+              sed 's/^/> /' golangci.err | head -n 10
+              echo ""
+            } >> "$REPORT"
+            GL_JSON='{"Issues":[]}'
+          fi
+
+          # Раздел unused
+          echo "$GL_JSON" | jq -r '
+            (.Issues // [])[]
+            | select(.FromLinter == "unused")
+
+            | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))]
+            | @tsv
+          ' > unused.raw
           grep -vE "$FILTER" unused.raw > unused.txt || true
 
           echo "### 🗑 Неиспользуемое (unused: переменные, константы, типы, поля)" >> "$REPORT"
           echo "" >> "$REPORT"
           if [ -s unused.txt ]; then
-            echo "HAS_UNUSED=true" >> "$GITHUB_ENV"
+            HAS_ISSUES=true
             echo "Найдено: **$(wc -l < unused.txt)**" >> "$REPORT"
             echo "" >> "$REPORT"
-            with_dirs < unused.txt | emit_grouped >> "$REPORT"
+            with_dirs < unused.txt | emit_grouped
           else
             echo "🎉 Неиспользуемых объявлений не найдено." >> "$REPORT"
           fi
           echo "" >> "$REPORT"
 
-          echo "$GL_JSON" | jq -r '(.Issues // [])[] | select(.FromLinter == "dupl") | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))] | @tsv' \
-            > dupl.raw 2>/dev/null || true
+          # Раздел dupl
+          echo "$GL_JSON" | jq -r '
+            (.Issues // [])[]
+            | select(.FromLinter == "dupl")
+
+            | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))]
+            | @tsv
+          ' > dupl.raw
           grep -vE "$FILTER" dupl.raw > dupl.txt || true
 
           echo "### 🧬 Дублирование кода (dupl)" >> "$REPORT"
           echo "" >> "$REPORT"
           if [ -s dupl.txt ]; then
-            echo "HAS_DUPL=true" >> "$GITHUB_ENV"
+            HAS_ISSUES=true
             echo "Найдено мест: **$(wc -l < dupl.txt)**" >> "$REPORT"
             echo "" >> "$REPORT"
-            with_dirs < dupl.txt | emit_grouped >> "$REPORT"
+            with_dirs < dupl.txt | emit_grouped
           else
             echo "🎉 Дублей не найдено." >> "$REPORT"
           fi
@@ -121,28 +165,59 @@ jobs:
           echo "---" >> "$REPORT"
           echo "_Issue перезаписывается целиком при каждом запуске. Если во всех разделах 🎉 — issue закроется автоматически._" >> "$REPORT"
 
-      - name: Ensure labels exist
-        run: |
-          gh label create "automated report" --color C5A5FF --description "Automated reports" --force || true
-          gh label create "refactoring" --color C5A5FF --description "Refactoring" --force || true
+          echo "HAS_ISSUES=$HAS_ISSUES" >> "$GITHUB_ENV"
 
-      - name: Create or update issue
-        run: |
-          REPORT=refactoring-report.md
-          ISSUE_TITLE='🧹 Отчёт по чистоте кода'
-          LABELS='automated report,refactoring'
-
-          # Проверяем, есть ли уже issue с таким заголовком
-          EXISTING=$(gh issue list --label "automated report" --state all --json title,number --jq ".[] | select(.title | startswith(\"$ISSUE_TITLE\")) | .number" | head -1)
-
-          if [ -n "$EXISTING" ]; then
-            # Обновляем существующий issue
-            gh issue edit "$EXISTING" --title "$ISSUE_TITLE — ${{ github.sha }}" --body-file "$REPORT"
-            echo "Updated existing issue #$EXISTING"
-          else
-            # Создаём новый issue
-            gh issue create --title "$ISSUE_TITLE — ${{ github.sha }}" --body-file "$REPORT" --label "$LABELS"
-            echo "Created new issue"
-          fi
+      - name: Create, update or close issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          REPORT="refactoring-report.md"
+          ISSUE_TITLE="🧹 Отчёт по чистоте кода"
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          # Гарантируем, что лейблы существуют в репозитории (иначе gh issue create упадет)
+          gh label create "automated report" --color "0E8A16" --description "Автоматические отчёты CI" --force >/dev/null
+          gh label create "refactoring" --color "FBCA04" --description "Задачи по рефакторингу" --force >/dev/null
+
+          # Ищем существующий issue (открытый или закрытый)
+          ISSUE_DATA=$(gh issue list \
+            --label "automated report" \
+            --state all \
+            --json title,number,state \
+            --jq 'map(select(.title | startswith("'"$ISSUE_TITLE"'"))) | first // empty')
+
+          EXISTING_NUM=$(echo "$ISSUE_DATA" | jq -r '.number // empty')
+          EXISTING_STATE=$(echo "$ISSUE_DATA" | jq -r '.state // empty')
+
+          if [ "$HAS_ISSUES" = "true" ]; then
+            if [ -n "$EXISTING_NUM" ]; then
+              # Если issue был закрыт ранее, но снова появился мёртвый код — переоткрываем
+              if [ "$EXISTING_STATE" = "CLOSED" ]; then
+                gh issue reopen "$EXISTING_NUM"
+              fi
+              gh issue edit "$EXISTING_NUM" \
+                --title "$ISSUE_TITLE — $SHORT_SHA" \
+                --body-file "$REPORT" \
+                --add-label "automated report,refactoring"
+              echo "Updated existing issue #$EXISTING_NUM"
+            else
+              gh issue create \
+                --title "$ISSUE_TITLE — $SHORT_SHA" \
+                --body-file "$REPORT" \
+                --label "automated report,refactoring"
+              echo "Created new issue"
+            fi
+          else
+            # Проблем нет: если issue существует и открыт — обновляем финальным отчётом и закрываем
+            if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_STATE" = "OPEN" ]; then
+              gh issue edit "$EXISTING_NUM" \
+                --title "$ISSUE_TITLE — $SHORT_SHA" \
+                --body-file "$REPORT"
+              gh issue close "$EXISTING_NUM" --comment "🎉 Весь мёртвый код и дубли устранены, закрываю issue."
+              echo "Closed issue #$EXISTING_NUM"
+            else
+              echo "No issues found and no open tracking issue to close."
+            fi
+          fi
