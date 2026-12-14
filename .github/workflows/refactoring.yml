@@ -2,10 +2,10 @@ name: Refactoring Tracker
 
 on:
   push:
-    branches: [main] # запускается после мержа PR в main
+    branches: [main]
   schedule:
-    - cron: '0 0 * * 1' # раз в неделю для подстраховки
-  workflow_dispatch: # запуск вручную
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
 
 permissions:
   issues: write
@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: refactoring-tracker
-  cancel-in-progress: true # отменяем зависший прошлый запуск, если пришёл новый
+  cancel-in-progress: true
 
 jobs:
   analyze-and-track:
@@ -28,14 +28,13 @@ jobs:
         with:
           go-version: '1.27.x'
 
-      - name: Install golangci-lint
+      - name: Install tools
         run: |
           curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
             | sh -s -- -b "$(go env GOPATH)/bin" v2.16.0
           golangci-lint version
-
-      - name: Install deadcode
-        run: go install golang.org/x/tools/cmd/deadcode@latest
+          go install golang.org/x/tools/cmd/deadcode@latest
+          go install github.com/cristian-sima/deadexports@latest
 
       - name: Generate report
         run: |
@@ -44,21 +43,27 @@ jobs:
           REPORT="refactoring-report.md"
           FILTER='cmd/|[Mm]ock|\.pb\.go|/proto/'
 
-          # Выводит строки "dir<TAB>path<TAB>line<TAB>desc" с группировкой по папкам
+          # Группы папок внутри <details> — сворачиваются на GitHub
           emit_grouped() {
             sort -t$'\t' -k1,1 -k2,2 -k3,3n | awk -F'\t' -v out="$REPORT" '
-              $1 != dir {
-                dir = $1
-                print "" >> out
-                print "#### 📁 `" $1 "`" >> out
+              function flush() {
+                if (dir != "") {
+                  print "<details>" >> out
+                  print "<summary>📁 `" dir "` — " n " шт.</summary>" >> out
+                  print "" >> out
+                  for (i = 0; i < n; i++) print buf[i] >> out
+                  print "" >> out
+                  print "</details>" >> out
+                  print "" >> out
+                }
+                split("", buf); n = 0
               }
-              {
-                print "- `" $2 ":" $3 "` — `" $4 "`" >> out
-              }
+              $1 != dir { flush(); dir = $1 }
+              { buf[n++] = "- `" $2 ":" $3 "` — `" $4 "`" }
+              END { flush() }
             '
           }
 
-          # Добавляет к строке "path<TAB>line<TAB>desc" колонку с директорией
           with_dirs() {
             awk -F'\t' '{
               dir=$1
@@ -83,14 +88,10 @@ jobs:
               echo ""
             } >> "$REPORT"
           fi
-
           grep -vE "$FILTER" deadcode.raw | sort -u > deadcode.txt || true
 
           echo "### 🪦 Мёртвый код (deadcode)" >> "$REPORT"
           echo "" >> "$REPORT"
-
-          HAS_ISSUES=false
-
           if [ -s deadcode.txt ]; then
             HAS_ISSUES=true
             echo "Найдено функций: **$(wc -l < deadcode.txt)**" >> "$REPORT"
@@ -103,70 +104,106 @@ jobs:
           echo "" >> "$REPORT"
 
           # ---------- 2. Неиспользуемое и дубликаты (golangci-lint v2) ----------
-          GL_JSON=$(golangci-lint run \
-            --no-config \
-            --default=none \
-            --enable=dupl,unused \
-            --output.text.path=stderr \
-            --output.json.path=stdout \
-            ./... 2>golangci.err || true)
+          # Строгие настройки unused: проверяем экспортируемые поля структур,
+          # а записанное в поле (без чтения) не считаем использованием
+          cat > golangci-ci.yml <<'EOF'
+          version: "2"
+          linters:
+            default: none
+            enable:
+              - dupl
+              - unused
+          settings:
+            unused:
+              exported-fields-are-used: false
+              field-writes-are-uses: false
+          EOF
 
-          # Если golangci-lint вернул не JSON (например, ошибка сборки), фиксируем это в отчёте
-          if ! echo "$GL_JSON" | jq -e . >/dev/null 2>&1; then
+          # JSON пишем в файл: exit code 1 при наличии находок — это норма, не ошибка
+          golangci-lint run \
+            --config golangci-ci.yml \
+            --output.json.path=golangci.json \
+            ./... >golangci.out 2>golangci.err || true
+
+          if [ -s golangci.json ] && jq -e . golangci.json >/dev/null 2>&1; then
+            echo "$(<golangci.json)" > /dev/null # валидный JSON
+          else
             {
-              echo "> ⚠️ \`golangci-lint\` завершился с ошибкой:"
+              echo "> ⚠️ \`golangci-lint\` не выдал корректный JSON — разделы unused/dupl могут быть неполными. Лог:"
               sed 's/^/> /' golangci.err | head -n 10
               echo ""
             } >> "$REPORT"
-            GL_JSON='{"Issues":[]}'
           fi
-
-          # Раздел unused
-          echo "$GL_JSON" | jq -r '
-            (.Issues // [])[]
-            | select(.FromLinter == "unused")
-            | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))]
-            | @tsv
-          ' > unused.raw
-          grep -vE "$FILTER" unused.raw > unused.txt || true
 
           echo "### 🗑 Неиспользуемое (unused: переменные, константы, типы, поля)" >> "$REPORT"
           echo "" >> "$REPORT"
-          if [ -s unused.txt ]; then
+          jq -r '(.Issues // [])[] | select(.FromLinter == "unused")
+            | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))]
+            | @tsv' golangci.json 2>/dev/null > unused.txt || true
+          grep -vE "$FILTER" unused.txt > unused.f.txt || true
+
+          if [ -s unused.f.txt ]; then
             HAS_ISSUES=true
-            echo "Найдено: **$(wc -l < unused.txt)**" >> "$REPORT"
+            echo "Найдено: **$(wc -l < unused.f.txt)**" >> "$REPORT"
             echo "" >> "$REPORT"
-            with_dirs < unused.txt | emit_grouped
+            with_dirs < unused.f.txt | emit_grouped
           else
             echo "🎉 Неиспользуемых объявлений не найдено." >> "$REPORT"
           fi
           echo "" >> "$REPORT"
 
-          # Раздел dupl
-          echo "$GL_JSON" | jq -r '
-            (.Issues // [])[]
-            | select(.FromLinter == "dupl")
-            | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))]
-            | @tsv
-          ' > dupl.raw
-          grep -vE "$FILTER" dupl.raw > dupl.txt || true
-
           echo "### 🧬 Дублирование кода (dupl)" >> "$REPORT"
           echo "" >> "$REPORT"
-          if [ -s dupl.txt ]; then
+          jq -r '(.Issues // [])[] | select(.FromLinter == "dupl")
+            | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))]
+            | @tsv' golangci.json 2>/dev/null > dupl.txt || true
+          grep -vE "$FILTER" dupl.txt > dupl.f.txt || true
+
+          if [ -s dupl.f.txt ]; then
             HAS_ISSUES=true
-            echo "Найдено мест: **$(wc -l < dupl.txt)**" >> "$REPORT"
+            echo "Найдено мест: **$(wc -l < dupl.f.txt)**" >> "$REPORT"
             echo "" >> "$REPORT"
-            with_dirs < dupl.txt | emit_grouped
+            with_dirs < dupl.f.txt | emit_grouped
           else
             echo "🎉 Дублей не найдено." >> "$REPORT"
+          fi
+          echo "" >> "$REPORT"
+
+          # ---------- 3. Неиспользуемые экспортируемые объявления (deadexports) ----------
+          if ! deadexports > dex.raw 2> dex.err; then
+            {
+              echo "### 🪦 Неиспользуемые экспорты (deadexports)" >> "$REPORT"
+              echo "" >> "$REPORT"
+              echo "> ⚠️ \`deadexports\` завершился с ошибкой (возможно, ошибки загрузки пакетов — в таком режиме результаты ненадёжны):"
+              sed 's/^/> /' dex.err | head -n 10
+              echo ""
+            } >> "$REPORT"
+          else
+            grep -vE "$FILTER" dex.raw > dex.txt || true
+            echo "### 🪦 Неиспользуемые экспорты (deadexports: функции, типы, переменные)" >> "$REPORT"
+            echo "" >> "$REPORT"
+            if [ -s dex.txt ]; then
+              HAS_ISSUES=true
+              echo "Найдено: **$(wc -l < dex.txt)**" >> "$REPORT"
+              echo "" >> "$REPORT"
+              echo "<details>" >> "$REPORT"
+              echo "<summary>📁 Полный список</summary>" >> "$REPORT"
+              echo "" >> "$REPORT"
+              echo '```' >> "\$REPORT"
+              cat dex.txt >> "$REPORT"
+              echo '```' >> "$REPORT"
+              echo "" >> "$REPORT"
+              echo "</details>" >> "$REPORT"
+            else
+              echo "🎉 Неиспользуемых экспортов не найдено." >> "$REPORT"
+            fi
           fi
           echo "" >> "$REPORT"
 
           echo "---" >> "$REPORT"
           echo "_Issue перезаписывается целиком при каждом запуске. Если во всех разделах 🎉 — issue закроется автоматически._" >> "$REPORT"
 
-          echo "HAS_ISSUES=$HAS_ISSUES" >> "$GITHUB_ENV"
+          echo "HAS_ISSUES=${HAS_ISSUES:-false}" >> "$GITHUB_ENV"
 
       - name: Create, update or close issue
         env:
@@ -178,11 +215,9 @@ jobs:
           ISSUE_TITLE="🧹 Отчёт по чистоте кода"
           SHORT_SHA="${GITHUB_SHA::7}"
 
-          # Гарантируем, что лейблы существуют в репозитории (иначе gh issue create упадет)
           gh label create "automated report" --color "0E8A16" --description "Автоматические отчёты CI" --force >/dev/null
           gh label create "refactoring" --color "FBCA04" --description "Задачи по рефакторингу" --force >/dev/null
 
-          # Ищем существующий issue (открытый или закрытый)
           ISSUE_DATA=$(gh issue list \
             --label "automated report" \
             --state all \
@@ -193,7 +228,6 @@ jobs:
           EXISTING_NUM=$(echo "$ISSUE_DATA" | jq -r '.number // empty')
           EXISTING_STATE=$(echo "$ISSUE_DATA" | jq -r '.state // empty')
 
-          # GitHub не принимает тело issue длиннее 65536 символов — обрезаем с запасом
           BODY_FILE="$REPORT"
           if [ "$(wc -c < "$REPORT")" -gt 60000 ]; then
             {
@@ -206,7 +240,6 @@ jobs:
 
           if [ "$HAS_ISSUES" = "true" ]; then
             if [ -n "$EXISTING_NUM" ]; then
-              # Если issue был закрыт ранее, но снова появился мёртвый код — переоткрываем
               if [ "$EXISTING_STATE" = "CLOSED" ]; then
                 gh issue reopen "$EXISTING_NUM"
               fi
@@ -223,7 +256,6 @@ jobs:
               echo "Created new issue"
             fi
           else
-            # Проблем нет: если issue существует и открыт — обновляем финальным отчётом и закрываем
             if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_STATE" = "OPEN" ]; then
               gh issue edit "$EXISTING_NUM" \
                 --title "$ISSUE_TITLE — $SHORT_SHA" \
