@@ -29,12 +29,10 @@ jobs:
           go-version: '1.27.x'
 
       - name: Install golangci-lint
-        uses: golangci/golangci-lint-action@v7
-        with:
-          version: v2.16.0
-          install-mode: binary
-          skip-cache: true
-          args: --version
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
+            | sh -s -- -b "$(go env GOPATH)/bin" v2.16.0
+          golangci-lint version
 
       - name: Install deadcode
         run: go install golang.org/x/tools/cmd/deadcode@latest
@@ -98,7 +96,6 @@ jobs:
             echo "Найдено функций: **$(wc -l < deadcode.txt)**" >> "$REPORT"
             echo "" >> "$REPORT"
             sed -E 's#^(.*):([0-9]+):[0-9]+:[ ]*unreachable func:[ ]*(.*)$#\1\t\2\t\3#' deadcode.txt \
-
               | with_dirs | emit_grouped
           else
             echo "🎉 Неиспользуемых функций не найдено." >> "$REPORT"
@@ -128,7 +125,6 @@ jobs:
           echo "$GL_JSON" | jq -r '
             (.Issues // [])[]
             | select(.FromLinter == "unused")
-
             | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))]
             | @tsv
           ' > unused.raw
@@ -150,7 +146,6 @@ jobs:
           echo "$GL_JSON" | jq -r '
             (.Issues // [])[]
             | select(.FromLinter == "dupl")
-
             | [.Pos.Filename, (.Pos.Line | tostring), (.Text | gsub("\t"; " ") | gsub("`"; "'\''"))]
             | @tsv
           ' > dupl.raw
@@ -191,11 +186,23 @@ jobs:
           ISSUE_DATA=$(gh issue list \
             --label "automated report" \
             --state all \
+            --limit 100 \
             --json title,number,state \
             --jq 'map(select(.title | startswith("'"$ISSUE_TITLE"'"))) | first // empty')
 
           EXISTING_NUM=$(echo "$ISSUE_DATA" | jq -r '.number // empty')
           EXISTING_STATE=$(echo "$ISSUE_DATA" | jq -r '.state // empty')
+
+          # GitHub не принимает тело issue длиннее 65536 символов — обрезаем с запасом
+          BODY_FILE="$REPORT"
+          if [ "$(wc -c < "$REPORT")" -gt 60000 ]; then
+            {
+              head -c 60000 "$REPORT"
+              echo ""
+              echo "_⚠️ Отчёт обрезан: превышен лимит размера issue. Полный список смотрите в логе workflow._"
+            } > "$REPORT.tmp"
+            BODY_FILE="$REPORT.tmp"
+          fi
 
           if [ "$HAS_ISSUES" = "true" ]; then
             if [ -n "$EXISTING_NUM" ]; then
@@ -205,13 +212,13 @@ jobs:
               fi
               gh issue edit "$EXISTING_NUM" \
                 --title "$ISSUE_TITLE — $SHORT_SHA" \
-                --body-file "$REPORT" \
+                --body-file "$BODY_FILE" \
                 --add-label "automated report,refactoring"
               echo "Updated existing issue #$EXISTING_NUM"
             else
               gh issue create \
                 --title "$ISSUE_TITLE — $SHORT_SHA" \
-                --body-file "$REPORT" \
+                --body-file "$BODY_FILE" \
                 --label "automated report,refactoring"
               echo "Created new issue"
             fi
@@ -220,7 +227,7 @@ jobs:
             if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_STATE" = "OPEN" ]; then
               gh issue edit "$EXISTING_NUM" \
                 --title "$ISSUE_TITLE — $SHORT_SHA" \
-                --body-file "$REPORT"
+                --body-file "$BODY_FILE"
               gh issue close "$EXISTING_NUM" --comment "🎉 Весь мёртвый код и дубли устранены, закрываю issue."
               echo "Closed issue #$EXISTING_NUM"
             else
