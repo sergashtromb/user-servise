@@ -122,10 +122,22 @@ jobs:
           echo "_Issue перезаписывается целиком при каждом запуске. Если во всех разделах 🎉 — issue закроется автоматически._" >> "$REPORT"
 
       - name: Create or update issue
-        uses: peter-evans/create-or-update-issue@v4
-        with:
-          title: '🧹 Отчёт по чистоте кода — ${{ github.sha }}'
-          body-file-name: refactoring-report.md
-          labels: |
-            automated report
-            refactoring
+        run: |
+          REPORT=refactoring-report.md
+          ISSUE_TITLE='🧹 Отчёт по чистоте кода'
+          LABELS='automated report,refactoring'
+
+          # Проверяем, есть ли уже issue с таким заголовком
+          EXISTING=$(gh issue list --label "automated report" --state all --json title,number --jq ".[] | select(.title | startswith(\"$ISSUE_TITLE\")) | .number" | head -1)
+
+          if [ -n "$EXISTING" ]; then
+            # Обновляем существующий issue
+            gh issue edit "$EXISTING" --title "$ISSUE_TITLE — ${{ github.sha }}" --body-file "$REPORT" --add-label "$LABELS"
+            echo "Updated existing issue #$EXISTING"
+          else
+            # Создаём новый issue
+            gh issue create --title "$ISSUE_TITLE — ${{ github.sha }}" --body-file "$REPORT" --label "$LABELS"
+            echo "Created new issue"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
