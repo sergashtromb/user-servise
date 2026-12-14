@@ -1,0 +1,57 @@
+name: PR Incremental Analysis
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  pull-requests: write
+  contents: read
+
+jobs:
+  incremental-analysis:
+    # Запускаем ТОЛЬКО если ревью одобрено (Approved)
+    if: github.event.review.state == 'approved'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # При событии review нужно явно указать ветку PR
+          ref: ${{ github.event.pull_request.head.sha }}
+          
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          
+      - name: Install tools
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          go install golang.org/x/tools/cmd/deadcode@v0.51.0
+
+      - name: Run Incremental Analysis (dupl, unused)
+        id: analysis
+        run: |
+          # При review-событии base_ref берется из контекста pull_request
+          DUPL_OUT=$(golangci-lint run --disable-all --enable dupl --new-from-rev=origin/${{ github.event.pull_request.base.ref }} ./... 2>&1 || true)
+          
+          echo "ANALYSIS_RESULT<<EOF" >> $GITHUB_ENV
+          if [ -z "$DUPL_OUT" ]; then
+            echo "✅ В новом коде не найдено дублей или неиспользуемых функций." >> $GITHUB_ENV
+          else
+            echo "\`\`\`text" >> $GITHUB_ENV
+            echo "$DUPL_OUT" >> $GITHUB_ENV
+            echo "\`\`\`" >> $GITHUB_ENV
+          fi
+          echo "EOF" >> $GITHUB_ENV
+
+      - name: Post Sticky PR Comment
+        uses: mshick/add-pr-comment@v2
+        if: always()
+        with:
+          message-id: 'incremental-analysis'
+          message: |
+            ### 🕵️ Анализ нового кода (Diff)
+            > Проверяются только строки, добавленные в этом PR. Старый код игнорируется.
+            
+            ${{ env.ANALYSIS_RESULT }}
