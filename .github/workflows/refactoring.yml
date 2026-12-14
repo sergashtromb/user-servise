@@ -64,6 +64,7 @@ jobs:
             '
           }
 
+          # Добавляет к строке "path<TAB>line<TAB>desc" колонку с директорией
           with_dirs() {
             awk -F'\t' '{
               dir=$1
@@ -92,6 +93,9 @@ jobs:
 
           echo "### 🪦 Мёртвый код (deadcode)" >> "$REPORT"
           echo "" >> "$REPORT"
+
+          HAS_ISSUES=false
+
           if [ -s deadcode.txt ]; then
             HAS_ISSUES=true
             echo "Найдено функций: **$(wc -l < deadcode.txt)**" >> "$REPORT"
@@ -126,7 +130,7 @@ jobs:
             ./... >golangci.out 2>golangci.err || true
 
           if [ -s golangci.json ] && jq -e . golangci.json >/dev/null 2>&1; then
-            echo "$(<golangci.json)" > /dev/null # валидный JSON
+            : # валидный JSON
           else
             {
               echo "> ⚠️ \`golangci-lint\` не выдал корректный JSON — разделы unused/dupl могут быть неполными. Лог:"
@@ -179,21 +183,25 @@ jobs:
               echo ""
             } >> "$REPORT"
           else
-            grep -vE "$FILTER" dex.raw > dex.txt || true
+            # Сырой вывод: /abs/path/error.go:152:2 var ErrInvalidBody [(const: manual review — ...)]
+            # 1) отрезаем абсолютный префикс раннера -> относительный путь
+            # 2) применяем FILTER
+            # 3) разбираем path:line:col kind Name[note] в колонки path/line/desc
+            # 4) укорачиваем длинную пометку manual review до маркера
+            sed -E "s#${GITHUB_WORKSPACE%/}/##g" dex.raw \
+              | grep -vE "$FILTER" \
+              | sed -E 's#^([^:]+):([0-9]+):[0-9]+ ([a-z]+) (.*)$#\1\t\2\t\3 \4#' \
+              | sed -E 's#\(const: manual review[^)]*\)#⚠️ manual review#' \
+              | sort -t$'\t' -k1,1 -k2,2n -u \
+              > dex.txt
+
             echo "### 🪦 Неиспользуемые экспорты (deadexports: функции, типы, переменные)" >> "$REPORT"
             echo "" >> "$REPORT"
             if [ -s dex.txt ]; then
               HAS_ISSUES=true
               echo "Найдено: **$(wc -l < dex.txt)**" >> "$REPORT"
               echo "" >> "$REPORT"
-              echo "<details>" >> "$REPORT"
-              echo "<summary>📁 Полный список</summary>" >> "$REPORT"
-              echo "" >> "$REPORT"
-              echo '```' >> "\$REPORT"
-              cat dex.txt >> "$REPORT"
-              echo '```' >> "$REPORT"
-              echo "" >> "$REPORT"
-              echo "</details>" >> "$REPORT"
+              with_dirs < dex.txt | emit_grouped
             else
               echo "🎉 Неиспользуемых экспортов не найдено." >> "$REPORT"
             fi
@@ -203,7 +211,7 @@ jobs:
           echo "---" >> "$REPORT"
           echo "_Issue перезаписывается целиком при каждом запуске. Если во всех разделах 🎉 — issue закроется автоматически._" >> "$REPORT"
 
-          echo "HAS_ISSUES=${HAS_ISSUES:-false}" >> "$GITHUB_ENV"
+          echo "HAS_ISSUES=$HAS_ISSUES" >> "$GITHUB_ENV"
 
       - name: Create, update or close issue
         env:
@@ -215,9 +223,11 @@ jobs:
           ISSUE_TITLE="🧹 Отчёт по чистоте кода"
           SHORT_SHA="${GITHUB_SHA::7}"
 
+          # Гарантируем, что лейблы существуют в репозитории (иначе gh issue create упадет)
           gh label create "automated report" --color "0E8A16" --description "Автоматические отчёты CI" --force >/dev/null
           gh label create "refactoring" --color "FBCA04" --description "Задачи по рефакторингу" --force >/dev/null
 
+          # Ищем существующий issue (открытый или закрытый)
           ISSUE_DATA=$(gh issue list \
             --label "automated report" \
             --state all \
@@ -228,6 +238,7 @@ jobs:
           EXISTING_NUM=$(echo "$ISSUE_DATA" | jq -r '.number // empty')
           EXISTING_STATE=$(echo "$ISSUE_DATA" | jq -r '.state // empty')
 
+          # GitHub не принимает тело issue длиннее 65536 символов — обрезаем с запасом
           BODY_FILE="$REPORT"
           if [ "$(wc -c < "$REPORT")" -gt 60000 ]; then
             {
@@ -240,6 +251,7 @@ jobs:
 
           if [ "$HAS_ISSUES" = "true" ]; then
             if [ -n "$EXISTING_NUM" ]; then
+              # Если issue был закрыт ранее, но снова появился мёртвый код — переоткрываем
               if [ "$EXISTING_STATE" = "CLOSED" ]; then
                 gh issue reopen "$EXISTING_NUM"
               fi
@@ -256,6 +268,7 @@ jobs:
               echo "Created new issue"
             fi
           else
+            # Проблем нет: если issue существует и открыт — обновляем финальным отчётом и закрываем
             if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_STATE" = "OPEN" ]; then
               gh issue edit "$EXISTING_NUM" \
                 --title "$ISSUE_TITLE — $SHORT_SHA" \
