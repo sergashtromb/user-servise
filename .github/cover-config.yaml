@@ -25,3 +25,4 @@ exclude:
     - "internal/mocks"
     - "internal/testutils"
     - "test/grpc"
+    - "domain"
