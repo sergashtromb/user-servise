@@ -24,3 +24,4 @@ exclude:
   packages:
     - "internal/mocks"
     - "internal/testutils"
+    - "test/grpc"

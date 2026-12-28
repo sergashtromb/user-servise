@@ -126,6 +126,7 @@ jobs:
         uses: sergashtromb/diff-coverage-gate@v4
         with:
           version: v4
+          config-file: .github/cover-config.yaml
           base: ${{ format('origin/{0}', github.base_ref) }}
           threshold: '60'
           generate-markdown: 'true'
