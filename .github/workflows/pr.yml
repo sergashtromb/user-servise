@@ -8,7 +8,6 @@ permissions:
   pull-requests: write
   checks: write
 
-# Блокировка, чтобы комментарии не спамились при быстрых пушах
 concurrency:
   group: pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -30,6 +29,7 @@ jobs:
             path: ./test/middleware/...
           - name: integrations
             path: ./test/integrations/...
+
     services:
       postgres:
         image: postgres:18-alpine
@@ -39,12 +39,19 @@ jobs:
           POSTGRES_DB: user-service
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
         options: >-
-          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     env:
       DB_USER: test
       DB_PASS: test
@@ -56,29 +63,34 @@ jobs:
       TK_ACCESS: ${{ secrets.TK_ACCESS }}
       TK_REFRESH: ${{ secrets.TK_REFRESH }}
       LOG_LEVEL: debug
+
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # Важно для анализа диффов
+
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
+
       - run: go mod download
       - run: go install gotest.tools/gotestsum@v1.13.0
       - run: go run ./cmd/migrate
+
       - name: Run tests
         env:
           GORACE: "halt_on_error=1"
         run: |
-          gotestsum --junitfile junit.xml -- -race -count=1 -coverprofile=cover.out -covermode=atomic ${{ matrix.suite.path }}
-          
-      - name: Run diff coverage gate
-        uses: sergashtromb/diff-coverage-gate@v4
+          gotestsum --junitfile junit.xml -- -race -count=1 \
+            -coverpkg=./... \
+            -coverprofile=cover-${{ matrix.suite.name }}.out \
+            -covermode=atomic \
+            ${{ matrix.suite.path }}
+
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          version: v4
-          base: ${{ format('origin/{0}', github.base_ref) }}
-          threshold: '60'
-          generate-markdown: 'true'
+          name: coverage-${{ matrix.suite.name }}
+          path: cover-${{ matrix.suite.name }}.out
 
       - name: Publish Test Report
         uses: dorny/test-reporter@v1
@@ -88,3 +100,32 @@ jobs:
           path: junit.xml
           reporter: java-junit
           fail-on-error: true
+
+  coverage-gate:
+    needs: test-pr
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Нужно только здесь для расчета git diff
+
+      - name: Download all coverage artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-reports
+          merge-multiple: true
+
+      - name: Merge coverage profiles
+        run: |
+          echo "mode: atomic" > cover.out
+          grep -h -v "^mode:" coverage-reports/cover-*.out >> cover.out || true
+
+      - name: Run diff coverage gate
+        uses: sergashtromb/diff-coverage-gate@v4
+        with:
+          version: v4
+          base: ${{ format('origin/{0}', github.base_ref) }}
+          threshold: '60'
+          generate-markdown: 'true'
