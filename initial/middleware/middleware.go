@@ -25,7 +25,7 @@ func (sr *ShellResponseWrite) WriteHeader(statusCode int) {
 }
 
 func (sr *ShellResponseWrite) Write(b []byte) (int, error) {
-		sr.bodySize += len(b)
+	sr.bodySize += len(b)
 	return sr.ResponseWriter.Write(b)
 }
 
@@ -121,6 +121,7 @@ func (md *UtilMiddleware) Logger(next http.Handler) http.Handler {
 	})
 }
 
+// FIXME: don't get ip from remoteAddr use ctx
 func (md *UtilMiddleware) RateLimiterForIp(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 
