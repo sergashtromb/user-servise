@@ -226,6 +226,40 @@ func emptyStr() opt.Field[string]    { return opt.Field[string]{Define: true, Va
 func emptyBool() opt.Field[bool]     { return opt.Field[bool]{Define: true, Valid: false} }
 
 // ============================================================================
+// DataBase: Ping
+// ============================================================================
+
+// SPEC DataBase.Ping:
+//
+//	connect_ok — после NewDataBase Ping возвращает true (пул создан и подключён)
+//	connected_after_getpool — GetPool возвращает не-nil пул, и db.Ping также возвращает true
+func TestDataBasePing(t *testing.T) {
+	util.LoadEnvFile()
+	cm := newConfigIntegration()
+
+	db, err := postgres.NewDataBase(context.Background(), cm)
+	if err != nil {
+		t.Fatalf("failed connect to postgres: %v", err)
+	}
+	t.Cleanup(func() { db.Shutdown() })
+
+	// После успешного NewDataBase (который внутри вызывает createPool -> pool.Ping)
+	// db.Ping должен вернуть true.
+	if !db.Ping(context.Background()) {
+		t.Error("Ping returned false after successful connection")
+	}
+
+	// GetPool возвращает не-nil пул, и Ping на уровне DataBase также работает.
+	pool := db.GetPool()
+	if pool == nil {
+		t.Fatal("GetPool returned nil")
+	}
+	if !db.Ping(context.Background()) {
+		t.Error("Ping returned false after GetPool")
+	}
+}
+
+// ============================================================================
 // DataBase: NewDataBase / GetPool / ChangePool / Shutdown
 // ============================================================================
 

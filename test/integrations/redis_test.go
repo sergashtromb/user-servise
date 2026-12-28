@@ -69,6 +69,31 @@ func flushDB(t *testing.T, client *redis.Client) {
 	}
 }
 
+// ============================================================================
+// Repository: Ping
+// ============================================================================
+
+// SPEC Repository.Ping:
+//
+//	connect_ok — после NewRepository Ping возвращает true (клиент создан и подключён)
+//	connected_after_load — loadAndGetRepository возвращает репозиторий, Ping проходит
+func TestRepositoryPing(t *testing.T) {
+	util.LoadEnvFile()
+	cm := newConfigIntegration()
+
+	repo, err := reporedis.NewRepository(context.Background(), cm)
+	if err != nil {
+		t.Fatalf("failed connect to redis: %v", err)
+	}
+	t.Cleanup(func() { repo.Shutdown() })
+
+	// После успешного NewRepository (который внутри вызывает createClientInstance -> client.Ping)
+	// repo.Ping должен вернуть true.
+	if !repo.Ping(context.Background()) {
+		t.Error("Ping returned false after successful connection")
+	}
+}
+
 // SPEC
 // 	Спецификация для тестов SessionStore
 //	Тесты табличые, формируется мапа ключ - имя теста значение структура с параметрами
