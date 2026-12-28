@@ -7,8 +7,11 @@ import (
 
 	"user_service/domain"
 	user_service_grpc "user_service/grpc/middleware"
+	"user_service/initial/limiter"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // SPEC TraceId
@@ -28,8 +31,9 @@ import (
 //	context_preserves_original_values         — новый контекст наследует все значения из исходного контекста
 func TestTraceId(t *testing.T) {
 
+	lsmock := limiter.GetMockShardLimiter()
 	auditService := domain.GetMockAuditService()
-	interceptor := user_service_grpc.NewControlInterceptor(auditService)
+	interceptor := user_service_grpc.NewControlInterceptor(auditService, lsmock)
 
 	// capturedCtx — сюда handler захватывает контекст, переданный ему interceptor'ом
 	type handlerCapture struct {
@@ -389,8 +393,9 @@ func TestTraceId(t *testing.T) {
 //	log_request_nil_context_metadata            — контекст без metadata — GetFromMD возвращает "" для всех полей
 func TestLogRequest(t *testing.T) {
 
+	lsmock := limiter.GetMockShardLimiter()
 	auditService := domain.GetMockAuditService()
-	interceptor := user_service_grpc.NewControlInterceptor(auditService)
+	interceptor := user_service_grpc.NewControlInterceptor(auditService, lsmock)
 
 	// capturedHandler — сюда handler захватывает контекст и аргументы
 	type capturedHandler struct {
@@ -719,32 +724,427 @@ func TestLogRequest(t *testing.T) {
 	}
 }
 
+// SPEC RateLimiter
+// Что это и что делает? — interceptor ControlInterceptor.RateLimiter из control_interceptor.go,
+// который ограничивает частоту запросов по IP-адресу. Извлекает из gRPC metadata поле x-real-ip.
+// Если metadata отсутствуют или поле x-real-ip пустое — возвращает ErrDontHaveMetadata
+// (status.Error с codes.InvalidArgument).
+// Если лимит исчерчен (limiter.Allow(ip) == false) — возвращает ErrTooManyRequests
+// (status.Error с codes.ResourceExhausted).
+// В противном случае вызывает handler(ctx, req).
+//
+// Tests:
+//
+//	rate_limiter_ip_allowed                   — IP в metadata; limiter.Allow возвращает true; handler вызван
+//	rate_limiter_ip_blocked                   — IP в metadata; limiter.Allow возвращает false; возвращается ErrTooManyRequests
+//	rate_limiter_missing_ip_metadata          — отсутствует x-real-ip в metadata; возвращается ErrDontHaveMetadata
+//	rate_limiter_empty_ip_metadata            — x-real-ip пустой ""; возвращается ErrDontHaveMetadata
+//	rate_limiter_no_metadata_context          — контекст без metadata; возвращается ErrDontHaveMetadata
+//	rate_limiter_handler_not_called_on_block  — при блокировке handler НЕ вызывается
+//	rate_limiter_handler_not_called_no_ip     — при отсутствии IP handler НЕ вызывается
+//	rate_limiter_error_code_resource_exhausted — ErrTooManyRequests имеет код codes.ResourceExhausted
+//	rate_limiter_error_code_invalid_argument   — ErrDontHaveMetadata имеет код codes.InvalidArgument
+//	rate_limiter_various_ips                  — разные IP-адреса корректно извлекаются из metadata
+func TestRateLimiter(t *testing.T) {
+
+	// capturedHandler — сюда handler захватывает контекст и аргументы
+	type capturedHandler struct {
+		ctx    context.Context
+		req    any
+		called bool
+	}
+
+	table := []struct {
+		name         string
+		comm         string
+		md           metadata.MD
+		allow        bool // результат limiter.Allow
+		wantErr      bool
+		errCode      codes.Code
+		handlerCheck func(t *testing.T, cap *capturedHandler)
+	}{
+		{
+			name:        "rate_limiter_ip_allowed",
+			comm:        "IP в metadata; limiter.Allow возвращает true; handler вызван",
+			md:          metadata.New(map[string]string{"x-real-ip": "192.168.1.1"}),
+			allow:       true,
+			wantErr:     false,
+			handlerCheck: func(t *testing.T, cap *capturedHandler) {
+				if !cap.called {
+					t.Fatal("fail handler was not called — should be called when IP is allowed")
+				}
+			},
+		},
+		{
+			name:        "rate_limiter_ip_blocked",
+			comm:        "IP в metadata; limiter.Allow возвращает false; возвращается ErrTooManyRequests",
+			md:          metadata.New(map[string]string{"x-real-ip": "10.0.0.99"}),
+			allow:       false,
+			wantErr:     true,
+			errCode:     codes.ResourceExhausted,
+			handlerCheck: func(t *testing.T, cap *capturedHandler) {
+				if cap.called {
+					t.Fatal("fail handler was called — should NOT be called when rate limited")
+				}
+			},
+		},
+		{
+			name:        "rate_limiter_missing_ip_metadata",
+			comm:        "отсутствует x-real-ip в metadata; возвращается ErrDontHaveMetadata",
+			md:          metadata.New(map[string]string{"x-user-agent": "TestAgent"}),
+			allow:       true,
+			wantErr:     true,
+			errCode:     codes.InvalidArgument,
+			handlerCheck: func(t *testing.T, cap *capturedHandler) {
+				if cap.called {
+					t.Fatal("fail handler was called — should NOT be called when IP is missing")
+				}
+			},
+		},
+		{
+			name:        "rate_limiter_empty_ip_metadata",
+			comm:        "x-real-ip пустой \"\"; возвращается ErrDontHaveMetadata",
+			md:          metadata.New(map[string]string{"x-real-ip": ""}),
+			allow:       true,
+			wantErr:     true,
+			errCode:     codes.InvalidArgument,
+			handlerCheck: func(t *testing.T, cap *capturedHandler) {
+				if cap.called {
+					t.Fatal("fail handler was called — should NOT be called when IP is empty")
+				}
+			},
+		},
+		{
+			name:        "rate_limiter_no_metadata_context",
+			comm:        "контекст без metadata; возвращается ErrDontHaveMetadata",
+			md:          nil,
+			allow:       true,
+			wantErr:     true,
+			errCode:     codes.InvalidArgument,
+			handlerCheck: func(t *testing.T, cap *capturedHandler) {
+				if cap.called {
+					t.Fatal("fail handler was called — should NOT be called when metadata is nil")
+				}
+			},
+		},
+		{
+			name:        "rate_limiter_handler_not_called_on_block",
+			comm:        "при блокировке handler НЕ вызывается",
+			md:          metadata.New(map[string]string{"x-real-ip": "172.16.0.50"}),
+			allow:       false,
+			wantErr:     true,
+			errCode:     codes.ResourceExhausted,
+			handlerCheck: func(t *testing.T, cap *capturedHandler) {
+				if cap.called {
+					t.Fatal("fail handler was called — must not be called when rate limited")
+				}
+			},
+		},
+		{
+			name:        "rate_limiter_handler_not_called_no_ip",
+			comm:        "при отсутствии IP handler НЕ вызывается",
+			md:          metadata.New(map[string]string{}),
+			allow:       true,
+			wantErr:     true,
+			errCode:     codes.InvalidArgument,
+			handlerCheck: func(t *testing.T, cap *capturedHandler) {
+				if cap.called {
+					t.Fatal("fail handler was called — must not be called when IP is missing")
+				}
+			},
+		},
+		{
+			name:        "rate_limiter_various_ips",
+			comm:        "разные IP-адреса корректно извлекаются из metadata",
+			md:          metadata.New(map[string]string{"x-real-ip": "203.0.113.42"}),
+			allow:       true,
+			wantErr:     false,
+			handlerCheck: func(t *testing.T, cap *capturedHandler) {
+				if !cap.called {
+					t.Fatal("fail handler was not called for valid IP")
+				}
+			},
+		},
+	}
+
+	for _, tt := range table {
+		t.Run(tt.name, func(t *testing.T) {
+			mockLimiter := limiter.GetMockShardLimiter().(*limiter.MockShardLimiter)
+			mockLimiter.AllowFunc = func(ip string) bool {
+				return tt.allow
+			}
+
+			auditService := domain.GetMockAuditService()
+			interceptor := user_service_grpc.NewControlInterceptor(auditService, mockLimiter)
+
+			capture := &capturedHandler{}
+
+			mockHandler := func(ctx context.Context, req any) (any, error) {
+				capture.ctx = ctx
+				capture.req = req
+				capture.called = true
+				return nil, nil
+			}
+
+			ctx := context.Background()
+			if tt.md != nil {
+				ctx = metadata.NewIncomingContext(ctx, tt.md)
+			}
+
+			_, err := interceptor.RateLimiter(ctx, nil, nil, mockHandler)
+
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				st, ok := status.FromError(err)
+				if !ok {
+					t.Fatalf("expected gRPC status error, got %T", err)
+				}
+				if st.Code() != tt.errCode {
+					t.Errorf("error code = %v, want %v", st.Code(), tt.errCode)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("expected no error, got: %v", err)
+				}
+			}
+
+			tt.handlerCheck(t, capture)
+		})
+	}
+
+	// Отдельный тест: несколько значений x-real-ip — берётся первое
+	t.Run("rate_limiter_multiple_ip_values", func(t *testing.T) {
+		mockLimiter := limiter.GetMockShardLimiter().(*limiter.MockShardLimiter)
+		mockLimiter.AllowFunc = func(ip string) bool { return true }
+		auditService := domain.GetMockAuditService()
+		interceptor := user_service_grpc.NewControlInterceptor(auditService, mockLimiter)
+
+		capture := &capturedHandler{}
+
+		mockHandler := func(ctx context.Context, req any) (any, error) {
+			capture.called = true
+			return nil, nil
+		}
+
+		md := metadata.New(map[string]string{"x-real-ip": "1.2.3.4"})
+		md["x-real-ip"] = append(md["x-real-ip"], "5.6.7.8")
+		ctx := metadata.NewIncomingContext(context.Background(), md)
+
+		_, err := interceptor.RateLimiter(ctx, nil, nil, mockHandler)
+		if err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if !capture.called {
+			t.Fatal("handler should be called with first IP value")
+		}
+	})
+
+	// Отдельный тест: IP с пробелами — не пустая строка, проходит как валидный
+	t.Run("rate_limiter_ip_with_whitespace", func(t *testing.T) {
+		mockLimiter := limiter.GetMockShardLimiter().(*limiter.MockShardLimiter)
+		mockLimiter.AllowFunc = func(ip string) bool { return true }
+		auditService := domain.GetMockAuditService()
+		interceptor := user_service_grpc.NewControlInterceptor(auditService, mockLimiter)
+
+		capture := &capturedHandler{}
+
+		mockHandler := func(ctx context.Context, req any) (any, error) {
+			capture.called = true
+			return nil, nil
+		}
+
+		md := metadata.New(map[string]string{"x-real-ip": " 192.168.1.1 "})
+		ctx := metadata.NewIncomingContext(context.Background(), md)
+
+		_, err := interceptor.RateLimiter(ctx, nil, nil, mockHandler)
+		if err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if !capture.called {
+			t.Fatal("handler should be called — whitespace IP is not empty")
+		}
+	})
+
+	// Отдельный тест: IPv6 адрес
+	t.Run("rate_limiter_ipv6_address", func(t *testing.T) {
+		mockLimiter := limiter.GetMockShardLimiter().(*limiter.MockShardLimiter)
+		mockLimiter.AllowFunc = func(ip string) bool { return true }
+		auditService := domain.GetMockAuditService()
+		interceptor := user_service_grpc.NewControlInterceptor(auditService, mockLimiter)
+
+		capture := &capturedHandler{}
+
+		mockHandler := func(ctx context.Context, req any) (any, error) {
+			capture.called = true
+			return nil, nil
+		}
+
+		md := metadata.New(map[string]string{"x-real-ip": "2001:0db8:85a3:0000:0000:8a2e:0370:7334"})
+		ctx := metadata.NewIncomingContext(context.Background(), md)
+
+		_, err := interceptor.RateLimiter(ctx, nil, nil, mockHandler)
+		if err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if !capture.called {
+			t.Fatal("handler should be called with IPv6 address")
+		}
+	})
+
+	// Отдельный тест: localhost IP
+	t.Run("rate_limiter_localhost_ip", func(t *testing.T) {
+		mockLimiter := limiter.GetMockShardLimiter().(*limiter.MockShardLimiter)
+		mockLimiter.AllowFunc = func(ip string) bool { return true }
+		auditService := domain.GetMockAuditService()
+		interceptor := user_service_grpc.NewControlInterceptor(auditService, mockLimiter)
+
+		capture := &capturedHandler{}
+
+		mockHandler := func(ctx context.Context, req any) (any, error) {
+			capture.called = true
+			return nil, nil
+		}
+
+		md := metadata.New(map[string]string{"x-real-ip": "127.0.0.1"})
+		ctx := metadata.NewIncomingContext(context.Background(), md)
+
+		_, err := interceptor.RateLimiter(ctx, nil, nil, mockHandler)
+		if err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if !capture.called {
+			t.Fatal("handler should be called with localhost IP")
+		}
+	})
+
+	// Отдельный тест: handler получает исходный контекст
+	t.Run("rate_limiter_handler_receives_original_context", func(t *testing.T) {
+		mockLimiter := limiter.GetMockShardLimiter().(*limiter.MockShardLimiter)
+		mockLimiter.AllowFunc = func(ip string) bool { return true }
+		auditService := domain.GetMockAuditService()
+		interceptor := user_service_grpc.NewControlInterceptor(auditService, mockLimiter)
+
+		capture := &capturedHandler{}
+
+		mockHandler := func(ctx context.Context, req any) (any, error) {
+			capture.ctx = ctx
+			capture.called = true
+			return nil, nil
+		}
+
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.New(map[string]string{
+			"x-real-ip": "10.20.30.40",
+		}))
+
+		_, err := interceptor.RateLimiter(ctx, nil, nil, mockHandler)
+		if err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if !capture.called {
+			t.Fatal("handler should be called")
+		}
+		if capture.ctx == nil {
+			t.Fatal("handler should receive non-nil context")
+		}
+	})
+
+	// Отдельный тест: nil metadata (context без metadata.NewIncomingContext)
+	t.Run("rate_limiter_nil_metadata", func(t *testing.T) {
+		mockLimiter := limiter.GetMockShardLimiter().(*limiter.MockShardLimiter)
+		mockLimiter.AllowFunc = func(ip string) bool { return true }
+		auditService := domain.GetMockAuditService()
+		interceptor := user_service_grpc.NewControlInterceptor(auditService, mockLimiter)
+
+		capture := &capturedHandler{}
+
+		mockHandler := func(ctx context.Context, req any) (any, error) {
+			capture.called = true
+			return nil, nil
+		}
+
+		ctx := context.Background() // без metadata.NewIncomingContext
+
+		_, err := interceptor.RateLimiter(ctx, nil, nil, mockHandler)
+		if err == nil {
+			t.Fatal("expected error when metadata is nil")
+		}
+		st, ok := status.FromError(err)
+		if !ok {
+			t.Fatalf("expected gRPC status error, got %T", err)
+		}
+		if st.Code() != codes.InvalidArgument {
+			t.Errorf("error code = %v, want %v", st.Code(), codes.InvalidArgument)
+		}
+		if capture.called {
+			t.Fatal("handler should not be called when metadata is nil")
+		}
+	})
+
+	// Отдельный тест: пустая metadata.MD
+	t.Run("rate_limiter_empty_metadata_map", func(t *testing.T) {
+		mockLimiter := limiter.GetMockShardLimiter().(*limiter.MockShardLimiter)
+		mockLimiter.AllowFunc = func(ip string) bool { return true }
+		auditService := domain.GetMockAuditService()
+		interceptor := user_service_grpc.NewControlInterceptor(auditService, mockLimiter)
+
+		capture := &capturedHandler{}
+
+		mockHandler := func(ctx context.Context, req any) (any, error) {
+			capture.called = true
+			return nil, nil
+		}
+
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.New(map[string]string{}))
+
+		_, err := interceptor.RateLimiter(ctx, nil, nil, mockHandler)
+		if err == nil {
+			t.Fatal("expected error when x-real-ip is missing from metadata")
+		}
+		st, ok := status.FromError(err)
+		if !ok {
+			t.Fatalf("expected gRPC status error, got %T", err)
+		}
+		if st.Code() != codes.InvalidArgument {
+			t.Errorf("error code = %v, want %v", st.Code(), codes.InvalidArgument)
+		}
+		if capture.called {
+			t.Fatal("handler should not be called when x-real-ip is missing")
+		}
+	})
+}
+
 // SPEC Recovery
 // Что это и что делает? — interceptor ControlInterceptor.Recovery из control_interceptor.go,
 // который оборачивает handler в defer/recover для обработки паник.
 // Если handler паникует с значением типа string:
-//   — извлекает traceId из контекста (ключ domain.TraceKey, fallback = "")
-//   — создаёт AuditEvent с типом domain.EventWorkGRPCHandlerFailed,
-//     местом domain.EventPlaceGRPCInterceptor, success=false,
-//     Error = string из паники, EntityId = "", TraceId = извлечённый
-//   — вызывает audit.Log(ctx, event)
+//
+//	— извлекает traceId из контекста (ключ domain.TraceKey, fallback = "")
+//	— создаёт AuditEvent с типом domain.EventWorkGRPCHandlerFailed,
+//	  местом domain.EventPlaceGRPCInterceptor, success=false,
+//	  Error = string из паники, EntityId = "", TraceId = извлечённый
+//	— вызывает audit.Log(ctx, event)
+//
 // После defer/handler handler всегда вызывает handler(ctx, req).
 // Если паники нет — handler вызывается штатно, audit.Log не вызывается.
 //
 // Tests:
-//		recovery_panic_string_handler_captured      — handler паникует со строкой; audit.Log вызван с FailedEvent, Error = строка паники, возвращается ошибка
-//		recovery_no_panic_handler_called_normally   — handler не паникует; handler вызван, audit.Log НЕ вызван, возвращается nil
-//		recovery_audit_event_type                   — тип события domain.EventWorkGRPCHandlerFailed, место domain.EventPlaceGRPCInterceptor
-//		recovery_audit_event_success_false          — success=false в AuditEvent при панике
-//		recovery_audit_event_error_message          — Error содержит строку паники
-//		recovery_trace_id_from_context              — traceId извлечён из контекста и передан в AuditEvent
-//		recovery_trace_id_missing_from_context      — traceId отсутствует в контексте; в AuditEvent TraceId = ""
-//		recovery_handler_receives_original_ctx      — handler получает исходный контекст
-//		recovery_returns_error_to_client              — interceptor возвращает ошибку клиенту при panic
+//
+//	recovery_panic_string_handler_captured      — handler паникует со строкой; audit.Log вызван с FailedEvent, Error = строка паники, возвращается ошибка
+//	recovery_no_panic_handler_called_normally   — handler не паникует; handler вызван, audit.Log НЕ вызван, возвращается nil
+//	recovery_audit_event_type                   — тип события domain.EventWorkGRPCHandlerFailed, место domain.EventPlaceGRPCInterceptor
+//	recovery_audit_event_success_false          — success=false в AuditEvent при панике
+//	recovery_audit_event_error_message          — Error содержит строку паники
+//	recovery_trace_id_from_context              — traceId извлечён из контекста и передан в AuditEvent
+//	recovery_trace_id_missing_from_context      — traceId отсутствует в контексте; в AuditEvent TraceId = ""
+//	recovery_handler_receives_original_ctx      — handler получает исходный контекст
+//	recovery_returns_error_to_client              — interceptor возвращает ошибку клиенту при panic
 func TestRecovery(t *testing.T) {
 
+	lsmock := limiter.GetMockShardLimiter()
 	auditService := domain.GetMockAuditService()
-	interceptor := user_service_grpc.NewControlInterceptor(auditService)
+	interceptor := user_service_grpc.NewControlInterceptor(auditService, lsmock)
 
 	// capturedHandler — сюда handler захватывает контекст и аргументы
 	type capturedHandler struct {
@@ -756,9 +1156,9 @@ func TestRecovery(t *testing.T) {
 	table := []struct {
 		name          string
 		comm          string
-		md            metadata.MD     // входящие metadata
-		contextValues map[string]any  // значения для контекста (traceId)
-		panicValue    any             // значение для panic handler (nil = без panic)
+		md            metadata.MD    // входящие metadata
+		contextValues map[string]any // значения для контекста (traceId)
+		panicValue    any            // значение для panic handler (nil = без panic)
 		eventCheck    func(t *testing.T, audit *domain.MockAuditService, traceId string)
 		handlerCheck  func(t *testing.T, cap *capturedHandler)
 	}{

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"user_service/domain"
 	constants "user_service/grpc/const"
+	"user_service/initial/limiter"
 	"uuid"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -15,12 +16,14 @@ import (
 )
 
 type ControlInterceptor struct {
-	audit domain.AuditService
+	audit   domain.AuditService
+	limiter limiter.ShardRateLimiter
 }
 
-func NewControlInterceptor(audit domain.AuditService) *ControlInterceptor {
+func NewControlInterceptor(audit domain.AuditService, ls limiter.ShardRateLimiter) *ControlInterceptor {
 	return &ControlInterceptor{
-		audit: audit,
+		audit:   audit,
+		limiter: ls,
 	}
 }
 
@@ -75,6 +78,25 @@ func (ci *ControlInterceptor) LogRequest(ctx context.Context, req any, info *grp
 	event := domain.NewAuditEvent(domain.EventIncomingGRPCRequest, domain.EventPlaceGRPCInterceptor,
 		true, nil, "", traceId)
 	ci.audit.Log(ctx, event)
+
+	return handler(ctx, req)
+}
+
+func (ci *ControlInterceptor) RateLimiter(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return nil, ErrDontHaveMetadata
+	}
+
+	ip := GetFromMD(md, constants.RealIp)
+	if ip == "" {
+		return nil, ErrDontHaveMetadata
+	}
+
+	if ok := ci.limiter.Allow(ip); !ok {
+		return nil, ErrTooManyRequests
+	}
 
 	return handler(ctx, req)
 }

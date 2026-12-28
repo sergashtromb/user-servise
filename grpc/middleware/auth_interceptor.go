@@ -17,6 +17,7 @@ import (
 )
 
 var ErrDontHaveMetadata = status.Error(codes.InvalidArgument, "metadata don't have access token")
+var ErrTooManyRequests = status.Error(codes.ResourceExhausted, "too many requests from this ip")
 
 type AuthInterceptor struct {
 	audit        domain.AuditService

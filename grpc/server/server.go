@@ -12,6 +12,7 @@ import (
 	grpc_handler "user_service/grpc/handler"
 	grpc_middlware "user_service/grpc/middleware"
 	"user_service/infrastructure/tokens"
+	"user_service/initial/limiter"
 	authpb "user_service/proto/user_service/v1"
 	"user_service/service"
 
@@ -24,14 +25,15 @@ type Server struct {
 	mu   sync.Mutex
 }
 
-func NewServer(ss domain.SessionStore, audit domain.AuditService, tt *tokens.TokenUtil) *Server {
+func NewServer(ss domain.SessionStore, audit domain.AuditService, tt *tokens.TokenUtil, ls limiter.ShardRateLimiter) *Server {
 
-	controlI := grpc_middlware.NewControlInterceptor(audit)
+	controlI := grpc_middlware.NewControlInterceptor(audit, ls)
 	authI := grpc_middlware.NewAuthInterceptor(audit, ss, tt)
 
 	return &Server{
 		serv: grpc.NewServer(
 			grpc.ChainUnaryInterceptor(
+				controlI.RateLimiter,
 				controlI.TraceId,
 				controlI.LogRequest,
 				controlI.Recovery,

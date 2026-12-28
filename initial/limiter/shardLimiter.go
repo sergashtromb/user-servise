@@ -161,14 +161,18 @@ func (sl *ShardLimiter) DeleteUnuse(ctx context.Context) {
 
 }
 
-type MockShardLimiter struct{}
+type MockShardLimiter struct {
+	AllowFunc func(ip string) bool
+}
 
 func (msl *MockShardLimiter) Allow(ip string) bool {
+	if msl.AllowFunc != nil {
+		return msl.AllowFunc(ip)
+	}
 	return true
 }
 
 func GetMockShardLimiter() ShardRateLimiter {
-	m := MockShardLimiter{}
-	ref := &m
-	return ref
+	m := &MockShardLimiter{}
+	return m
 }
