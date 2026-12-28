@@ -70,7 +70,16 @@ jobs:
         env:
           GORACE: "halt_on_error=1"
         run: |
-          gotestsum --junitfile junit.xml -- -race -count=1 ${{ matrix.suite.path }}
+          gotestsum --junitfile junit.xml -- -race -count=1 -coverprofile=cover.out -covermode=atomic ${{ matrix.suite.path }}
+          
+      - name: Run diff coverage gate
+        uses: sergashtromb/diff-coverage-gate@v4
+        with:
+          version: v4
+          base: ${{ format('origin/{0}', github.base_ref) }}
+          threshold: '60'
+          generate-markdown: 'true'
+
       - name: Publish Test Report
         uses: dorny/test-reporter@v1
         if: always()

@@ -1,0 +1,26 @@
+# Базовая ветка или SHA коммита для сравнения diff
+base: origin/master
+
+# Путь к файлу профиля покрытия
+cover: cover.out
+
+# Минимальный порог покрытия (0-100)
+threshold: 85
+
+# Включить markdown summary для GitHub (по умолчанию: false)
+generate_markdown_summary: true
+
+# Паттерны исключения
+exclude:
+  # Glob-паттерны для исключения файлов
+  files:
+    - "**/*_test.go"
+    - "**/mocks/*.go"
+    - "main.go"
+    - "test/"
+    - "proto/"
+
+  # Полные имена Go-пакетов для исключения
+  packages:
+    - "internal/mocks"
+    - "internal/testutils"
