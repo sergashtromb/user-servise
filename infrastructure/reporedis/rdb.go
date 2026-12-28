@@ -111,6 +111,18 @@ func (rep *Repository) Shutdown() {
 	inst.Close(rep.timeForClose)
 }
 
+func (rep *Repository) Ping(ctx context.Context) bool {
+
+	rep.rm.RLock()
+	inst := rep.clientPoint
+	rep.rm.RUnlock()
+
+	if err := inst.rClient.Ping(ctx); err != nil {
+		return false
+	}
+	return true
+}
+
 func (ci *clientInstance) Close(timeForClose time.Duration) error {
 	ci.so.Do(func() {
 
