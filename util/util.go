@@ -12,7 +12,7 @@ func LoadEnvFile() {
 	// Сначала пытаемся загрузить стандартный .env
 	if err := godotenv.Load(".env"); err != nil {
 		// Если нет, загружаем .env.integration (для облачной БД)
-		if err := godotenv.Load(".env.integration"); err != nil {
+		if errI := godotenv.Load(".env.integration"); errI != nil {
 			log.Println("⚠️ Файлы .env или .env.integration не найдены")
 		}
 	}

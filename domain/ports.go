@@ -33,3 +33,7 @@ type SessionStore interface {
 	GetFromGracePeriodic(ctx context.Context, userId, familyId uuid.UUID, version string) (string, string, error)
 	UpdateIpAdress(ctx context.Context, userId, familyId uuid.UUID, ip string) error
 }
+
+type Repository interface {
+	Ping(ctx context.Context) bool
+}

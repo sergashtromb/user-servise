@@ -26,6 +26,8 @@ import (
 
 func main() {
 
+	service.HealthCheck(os.Args)
+
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
@@ -39,6 +41,8 @@ func main() {
 	configServer := config.NewConfigServer(ctx, configManager.Get().SettingsPort, configManager)
 	configServer.Start(ctx, confFile)
 
+	healthService := service.NewHealthService()
+
 	dbCtx, dbCtxCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer dbCtxCancel()
 
@@ -48,6 +52,8 @@ func main() {
 	} else {
 		slog.Info("Database connection success!")
 	}
+
+	healthService.Add(dataBase)
 
 	configManager.OnChange("data_base_config", func(ctx context.Context, opt any) {
 		dataBase.ChangePool(ctx, &configManager.Get().DataBaseConf)
@@ -66,6 +72,8 @@ func main() {
 	} else {
 		slog.Info("Cache repo connection success!")
 	}
+
+	healthService.Add(cacheRepo)
 
 	configManager.OnChange("redis_config", func(ctx context.Context, opt any) {
 		cacheRepo.ChangeClient(ctx, &configManager.Get().RedisConf)
@@ -89,6 +97,14 @@ func main() {
 		log.Fatalf("fail start grpc server err %v", err)
 	} else {
 		slog.Info("GRPC server start success!")
+	}
+
+	grpcHealthServer := grpc_server.NewHealthServer(healthService)
+	err = grpcHealthServer.Start(6061)
+	if err != nil {
+		log.Fatalf("fail start health grpc server err %v", err)
+	} else {
+		slog.Info("GRPC health server start success!")
 	}
 
 	utilMiddleware := middleware.NewMiddleware(audit, shardLimiter)
@@ -134,6 +150,14 @@ func main() {
 		}
 	}()
 
+	healthServer := service.NewHealthHttpServer(healthService)
+
+	go func() {
+		if err := healthServer.ListenAndServe(); err != nil {
+			slog.Error("fail health server work", "err", err)
+		}
+	}()
+
 	<-ctx.Done()
 
 	ctxTimeout, cancelTimeout := context.WithTimeout(context.Background(), 5*time.Second)
@@ -146,15 +170,30 @@ func main() {
 	})
 
 	wg.Go(func() {
+		healthServer.Shutdown(ctxTimeout)
+	})
+
+	wg.Go(func() {
 		grpcServer.Shutdown()
 	})
 
 	wg.Go(func() {
+		grpcHealthServer.Shutdown()
+	})
 
+	wg.Go(func() {
 		cacheRepo.Shutdown()
-		audit.Shutdown()
-		dataBase.Shutdown()
+	})
 
+	wg.Go(func() {
+		audit.Shutdown()
+	})
+
+	wg.Go(func() {
+		dataBase.Shutdown()
+	})
+
+	wg.Go(func() {
 		configServer.Shutdown(ctxTimeout)
 	})
 

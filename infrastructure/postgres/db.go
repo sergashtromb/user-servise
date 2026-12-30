@@ -53,6 +53,14 @@ func (db *DataBase) Shutdown() {
 	go closePoolWithTimeout(pool, 30*time.Second)
 }
 
+func (db *DataBase) Ping(ctx context.Context) bool {
+	pool := db.GetPool()
+	if err := pool.Ping(ctx); err != nil {
+		return false
+	}
+	return true
+}
+
 func closePoolWithTimeout(pool *pgxpool.Pool, timeout time.Duration) {
 
 	done := make(chan struct{})

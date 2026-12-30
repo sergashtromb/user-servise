@@ -226,6 +226,91 @@ func emptyStr() opt.Field[string]    { return opt.Field[string]{Define: true, Va
 func emptyBool() opt.Field[bool]     { return opt.Field[bool]{Define: true, Valid: false} }
 
 // ============================================================================
+// DataBase: Ping
+// ============================================================================
+
+// SPEC DataBase.Ping:
+//
+//	connect_ok — после NewDataBase Ping возвращает true (пул создан и подключён)
+//	connected_after_getpool — GetPool возвращает не-nil пул, и db.Ping также возвращает true
+func TestDataBasePing(t *testing.T) {
+	util.LoadEnvFile()
+	cm := newConfigIntegration()
+
+	db, err := postgres.NewDataBase(context.Background(), cm)
+	if err != nil {
+		t.Fatalf("failed connect to postgres: %v", err)
+	}
+	t.Cleanup(func() { db.Shutdown() })
+
+	// После успешного NewDataBase (который внутри вызывает createPool -> pool.Ping)
+	// db.Ping должен вернуть true.
+	if !db.Ping(context.Background()) {
+		t.Error("Ping returned false after successful connection")
+	}
+
+	// GetPool возвращает не-nil пул, и Ping на уровне DataBase также работает.
+	pool := db.GetPool()
+	if pool == nil {
+		t.Fatal("GetPool returned nil")
+	}
+	if !db.Ping(context.Background()) {
+		t.Error("Ping returned false after GetPool")
+	}
+}
+
+// ============================================================================
+// DataBase: Ping — false cases
+// ============================================================================
+
+// SPEC DataBase.Ping (false cases):
+//
+//	ping_after_pool_closed — после закрытия пула Ping возвращает false
+//	ping_cancelled_ctx     — при отменённом контексте Ping возвращает false
+func TestDataBasePingFalseCases(t *testing.T) {
+	util.LoadEnvFile()
+	cm := newConfigIntegration()
+
+	db, err := postgres.NewDataBase(context.Background(), cm)
+	if err != nil {
+		t.Fatalf("failed connect to postgres: %v", err)
+	}
+
+	// Сохраняем пул для проверки после Shutdown.
+	closedPool := db.GetPool()
+
+	// t.Cleanup: закрываем пул после завершения теста.
+	t.Cleanup(func() { db.Shutdown() })
+
+	// Сначала убеждаемся, что Ping работает.
+	if !db.Ping(context.Background()) {
+		t.Fatal("Ping should return true before shutdown")
+	}
+
+	// ---- ping_cancelled_ctx: отменённый контекст ----
+	t.Run("ping_cancelled_ctx", func(t *testing.T) {
+		cancelCtx, cancel := context.WithCancel(context.Background())
+		cancel() // отменяем до вызова Ping
+
+		// Даже при открытом пуле отменённый контекст должен привести к false.
+		if db.Ping(cancelCtx) {
+			t.Error("Ping returned true with cancelled context, expected false")
+		}
+	})
+
+	// ---- ping_after_pool_closed: закрываем пул и проверяем Ping ----
+	t.Run("ping_after_pool_closed", func(t *testing.T) {
+		// Закрываем пул напрямую (аналогично тому, что делает Shutdown).
+		closedPool.Close()
+
+		// После закрытия пула Ping должен вернуть false.
+		if db.Ping(context.Background()) {
+			t.Error("Ping returned true after pool was closed, expected false")
+		}
+	})
+}
+
+// ============================================================================
 // DataBase: NewDataBase / GetPool / ChangePool / Shutdown
 // ============================================================================
 
