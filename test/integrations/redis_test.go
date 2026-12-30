@@ -77,6 +77,8 @@ func flushDB(t *testing.T, client *redis.Client) {
 //
 //	connect_ok — после NewRepository Ping возвращает true (клиент создан и подключён)
 //	connected_after_load — loadAndGetRepository возвращает репозиторий, Ping проходит
+//	after_shutdown   — после Shutdown Ping возвращает false
+//	cancelled_ctx    — при отменённом контексте Ping возвращает false
 func TestRepositoryPing(t *testing.T) {
 	util.LoadEnvFile()
 	cm := newConfigIntegration()
@@ -92,6 +94,28 @@ func TestRepositoryPing(t *testing.T) {
 	if !repo.Ping(context.Background()) {
 		t.Error("Ping returned false after successful connection")
 	}
+
+	// ---- ping_cancelled_ctx: отменённый контекст ----
+	t.Run("ping_cancelled_ctx", func(t *testing.T) {
+		cancelCtx, cancel := context.WithCancel(context.Background())
+		cancel() // отменяем до вызова Ping
+
+		// Даже при открытом репозитории отменённый контекст должен привести к false.
+		if repo.Ping(cancelCtx) {
+			t.Error("Ping returned true with cancelled context, expected false")
+		}
+	})
+
+	// ---- ping_after_shutdown: закрываем репозиторий и проверяем Ping ----
+	t.Run("ping_after_shutdown", func(t *testing.T) {
+		// Закрываем репозиторий.
+		repo.Shutdown()
+
+		// После Shutdown Ping должен вернуть false.
+		if repo.Ping(context.Background()) {
+			t.Error("Ping returned true after Shutdown, expected false")
+		}
+	})
 }
 
 // SPEC

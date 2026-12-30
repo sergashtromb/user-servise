@@ -21,8 +21,13 @@ func NewHealthService() *HealthService {
 	}
 }
 
-func (hs *HealthService) Add(repo ...domain.Repository) {
+func (hs *HealthService) Repos() []domain.Repository {
+	return hs.repos
+}
+
+func (hs *HealthService) Add(repo ...domain.Repository) *HealthService {
 	hs.repos = append(hs.repos, repo...)
+	return hs
 }
 
 func (hs *HealthService) Health() bool {
