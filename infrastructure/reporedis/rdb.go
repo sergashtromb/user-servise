@@ -117,9 +117,11 @@ func (rep *Repository) Ping(ctx context.Context) bool {
 	inst := rep.clientPoint
 	rep.rm.RUnlock()
 
-	if err := inst.rClient.Ping(ctx); err != nil {
+	stat := inst.rClient.Ping(ctx)
+	if err := stat.Err(); err != nil {
 		return false
 	}
+
 	return true
 }
 
